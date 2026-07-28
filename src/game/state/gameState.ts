@@ -1,0 +1,58 @@
+import type { GameState, GamePlayer, GamePhase, TurnPhase } from '../../types/game'
+
+const games = new Map<string, GameState>()
+
+export function createGameState(initial: GameState): void {
+  games.set(initial.gameId, initial)
+}
+
+export function getGameState(gameId: string): GameState | undefined {
+  return games.get(gameId)
+}
+
+export function updateGameState(gameId: string, updates: Partial<GameState>): GameState | undefined {
+  const state = games.get(gameId)
+
+  if (!state) return undefined
+
+  const updated = { ...state, ...updates }
+  games.set(gameId, updated)
+
+  return updated
+}
+
+export function setGamePhase(gameId: string, phase: GamePhase): GameState | undefined {
+  return updateGameState(gameId, { phase })
+}
+
+export function setTurnPhase(gameId: string, turnPhase: TurnPhase): GameState | undefined {
+  return updateGameState(gameId, { turnPhase })
+}
+
+export function setCurrentTurn(gameId: string, playerId: string): GameState | undefined {
+  return updateGameState(gameId, { currentTurnPlayerId: playerId })
+}
+
+export function updatePlayer(
+  gameId: string,
+  userId: string,
+  updates: Partial<GamePlayer>,
+): GameState | undefined {
+  const state = games.get(gameId)
+
+  if (!state) return undefined
+
+  const players = state.players.map((p) =>
+    p.userId === userId ? { ...p, ...updates } : p,
+  )
+
+  return updateGameState(gameId, { players })
+}
+
+export function removeGameState(gameId: string): void {
+  games.delete(gameId)
+}
+
+export function getAllActiveGames(): Map<string, GameState> {
+  return new Map(games)
+}
