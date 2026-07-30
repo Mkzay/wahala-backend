@@ -3,6 +3,11 @@ import * as profileService from '../services/profileService'
 import { success } from '../utils/response'
 import { updateProfileSchema, changePasswordSchema, historyQuerySchema } from '../schemas/profile'
 
+function paramStr(param: string | string[] | undefined): string {
+  if (Array.isArray(param)) return param[0] ?? ''
+  return param ?? ''
+}
+
 export async function getMyProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const profile = await profileService.getMyProfile(req.user!.sub)
@@ -14,7 +19,7 @@ export async function getMyProfile(req: Request, res: Response, next: NextFuncti
 
 export async function getPublicProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const profile = await profileService.getPublicProfile(req.params.userId)
+    const profile = await profileService.getPublicProfile(paramStr(req.params.userId))
     res.json(success(profile))
   } catch (err) {
     next(err)

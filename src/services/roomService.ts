@@ -300,53 +300,6 @@ export async function setReady(roomId: string, userId: string): Promise<RoomRead
 }
 
 export async function startGame(roomId: string, hostId: string): Promise<GameState> {
-  const [room] = await db
-    .select()
-    .from(rooms)
-    .where(eq(rooms.id, roomId))
-    .limit(1)
-
-  if (!room) {
-    throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
-  }
-
-  if (room.hostId !== hostId) {
-    throw new AppError('FORBIDDEN', 'Only the host can start the game.', 403)
-  }
-
-  if (room.status !== 'waiting') {
-    throw new AppError('ROOM_ALREADY_STARTED', 'Game already in progress.', 409)
-  }
-
-  const players = await db
-    .select()
-    .from(roomPlayers)
-    .where(eq(roomPlayers.roomId, roomId))
-
-  if (players.length < 2) {
-    throw new AppError('VALIDATION_ERROR', 'Need at least 2 players to start.', 400)
-  }
-
-  // TODO: Create game in DB and initialize in-memory game state via gameService
-  // For now, placeholder return
-  return {
-    gameId: '',
-    roomId,
-    mode: room.gameMode as 'classic' | 'progression',
-    round: 1,
-    totalRounds: room.roundCount,
-    phase: 'classSelection',
-    turnPhase: 'turnStart',
-    status: 'active',
-    currentTurnPlayerId: null,
-    turnOrder: [],
-    players: [],
-    activeRules: [],
-    marketCount: 0,
-    deckCount: 1,
-    timerSeconds: null,
-    reactionWindowEndsAtMs: null,
-    comboChainLength: 0,
-    winnerId: null,
-  }
+  const { initializeGame } = await import('./gameService')
+  return initializeGame(roomId, hostId)
 }

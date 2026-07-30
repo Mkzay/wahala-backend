@@ -7,11 +7,25 @@ export interface ShopItem {
 }
 
 export const SHOP_ITEMS: ShopItem[] = [
-  { id: 'drawPeek', name: 'Draw Peek', description: 'See the top card of the market before drawing', cost: 30, type: 'utility' },
-  { id: 'shieldToken', name: 'Shield Token', description: 'Survive one elimination round', cost: 40, type: 'defense' },
-  { id: 'comboBoost', name: 'Combo Boost', description: '+1 to max combo chain length this round', cost: 30, type: 'offense' },
+  {
+    id: 'drawPeek',
+    name: 'Draw Peek',
+    description: 'See the next 2 market cards and rearrange them',
+    cost: 30,
+    type: 'utility',
+  },
+  {
+    id: 'shieldToken',
+    name: 'Shield Token',
+    description: 'Auto-block one penalty targeting you this round',
+    cost: 40,
+    type: 'defense',
+  },
+  {
+    id: 'comboBoost',
+    name: 'Combo Boost',
+    description: 'Your next combo\'s final card gains +1 to its effect',
+    cost: 30,
+    type: 'offense',
+  },
 ]
-
-export const SHOP_DRAW_PEEK = 30
-export const SHOP_SHIELD_TOKEN = 40
-export const SHOP_COMBO_BOOST = 30

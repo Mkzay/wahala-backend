@@ -8,6 +8,11 @@ import {
   kickPlayerSchema,
 } from '../schemas/rooms'
 
+function paramStr(param: string | string[] | undefined): string {
+  if (Array.isArray(param)) return param[0] ?? ''
+  return param ?? ''
+}
+
 export async function listRooms(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const params = roomQuerySchema.parse(req.query)
@@ -30,7 +35,7 @@ export async function createRoom(req: Request, res: Response, next: NextFunction
 
 export async function getRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const room = await roomService.getRoom(req.params.roomId)
+    const room = await roomService.getRoom(paramStr(req.params.roomId))
     res.json(success(room))
   } catch (err) {
     next(err)
@@ -40,7 +45,7 @@ export async function getRoom(req: Request, res: Response, next: NextFunction): 
 export async function updateRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const data = updateRoomSchema.parse(req.body)
-    const room = await roomService.updateRoom(req.params.roomId, req.user!.sub, data)
+    const room = await roomService.updateRoom(paramStr(req.params.roomId), req.user!.sub, data)
     res.json(success(room))
   } catch (err) {
     next(err)
@@ -49,7 +54,7 @@ export async function updateRoom(req: Request, res: Response, next: NextFunction
 
 export async function disbandRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await roomService.disbandRoom(req.params.roomId, req.user!.sub)
+    await roomService.disbandRoom(paramStr(req.params.roomId), req.user!.sub)
     res.json(success({ message: 'Room disbanded' }))
   } catch (err) {
     next(err)
@@ -58,7 +63,7 @@ export async function disbandRoom(req: Request, res: Response, next: NextFunctio
 
 export async function joinRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await roomService.joinRoom(req.params.roomId, req.user!.sub)
+    await roomService.joinRoom(paramStr(req.params.roomId), req.user!.sub)
     res.json(success({ message: 'Joined room' }))
   } catch (err) {
     next(err)
@@ -67,7 +72,7 @@ export async function joinRoom(req: Request, res: Response, next: NextFunction):
 
 export async function leaveRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await roomService.leaveRoom(req.params.roomId, req.user!.sub)
+    await roomService.leaveRoom(paramStr(req.params.roomId), req.user!.sub)
     res.json(success({ message: 'Left room' }))
   } catch (err) {
     next(err)
@@ -77,7 +82,7 @@ export async function leaveRoom(req: Request, res: Response, next: NextFunction)
 export async function kickPlayer(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const { targetId } = kickPlayerSchema.parse(req.body)
-    await roomService.kickPlayer(req.params.roomId, req.user!.sub, targetId)
+    await roomService.kickPlayer(paramStr(req.params.roomId), req.user!.sub, targetId)
     res.json(success({ message: 'Player kicked' }))
   } catch (err) {
     next(err)
@@ -86,7 +91,7 @@ export async function kickPlayer(req: Request, res: Response, next: NextFunction
 
 export async function setReady(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const result = await roomService.setReady(req.params.roomId, req.user!.sub)
+    const result = await roomService.setReady(paramStr(req.params.roomId), req.user!.sub)
     res.json(success(result))
   } catch (err) {
     next(err)
@@ -95,7 +100,7 @@ export async function setReady(req: Request, res: Response, next: NextFunction):
 
 export async function startGame(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const game = await roomService.startGame(req.params.roomId, req.user!.sub)
+    const game = await roomService.startGame(paramStr(req.params.roomId), req.user!.sub)
     res.json(success(game))
   } catch (err) {
     next(err)

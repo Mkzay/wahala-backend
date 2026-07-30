@@ -1,4 +1,5 @@
 import type { GameState, GamePlayer, GamePhase, TurnPhase } from '../../types/game'
+import type { Card } from '../../utils/deck'
 
 const games = new Map<string, GameState>()
 
@@ -12,12 +13,10 @@ export function getGameState(gameId: string): GameState | undefined {
 
 export function updateGameState(gameId: string, updates: Partial<GameState>): GameState | undefined {
   const state = games.get(gameId)
-
   if (!state) return undefined
 
   const updated = { ...state, ...updates }
   games.set(gameId, updated)
-
   return updated
 }
 
@@ -33,19 +32,40 @@ export function setCurrentTurn(gameId: string, playerId: string): GameState | un
   return updateGameState(gameId, { currentTurnPlayerId: playerId })
 }
 
+export function getPlayerHand(gameId: string, userId: string): Card[] {
+  const state = games.get(gameId)
+  if (!state || !state.playerHands) return []
+  return state.playerHands[userId] ?? []
+}
+
+export function updatePlayerHand(gameId: string, userId: string, hand: Card[]): void {
+  const state = games.get(gameId)
+  if (!state) return
+
+  const nextHands = { ...state.playerHands, [userId]: hand }
+  const nextPlayers = state.players.map((p) => {
+    if (p.userId === userId) {
+      return {
+        ...p,
+        cardCount: hand.length,
+        cardValueSum: hand.reduce((sum, c) => sum + (c.number === 20 ? 20 : c.number), 0),
+      }
+    }
+    return p
+  })
+
+  updateGameState(gameId, { playerHands: nextHands, players: nextPlayers })
+}
+
 export function updatePlayer(
   gameId: string,
   userId: string,
   updates: Partial<GamePlayer>,
 ): GameState | undefined {
   const state = games.get(gameId)
-
   if (!state) return undefined
 
-  const players = state.players.map((p) =>
-    p.userId === userId ? { ...p, ...updates } : p,
-  )
-
+  const players = state.players.map((p) => (p.userId === userId ? { ...p, ...updates } : p))
   return updateGameState(gameId, { players })
 }
 
@@ -55,4 +75,33 @@ export function removeGameState(gameId: string): void {
 
 export function getAllActiveGames(): Map<string, GameState> {
   return new Map(games)
+}
+
+/**
+ * Strips secret state (opponent hands) unless exposed_hand rule is active
+ */
+export function sanitizeGameStateForUser(state: GameState, userId: string): any {
+  const isExposedHandActive = state.activeRules.some((r) => r.ruleId === 'exposed_hand')
+
+  const sanitizedHands: Record<string, any> = {}
+
+  for (const pId of Object.keys(state.playerHands || {})) {
+    if (pId === userId || isExposedHandActive) {
+      sanitizedHands[pId] = state.playerHands[pId]
+    } else {
+      // Hide cards for opponents, only expose card count
+      sanitizedHands[pId] = state.playerHands[pId].map(() => ({
+        id: 'hidden',
+        number: 0,
+        suit: 'Hidden',
+        type: 'normal',
+      }))
+    }
+  }
+
+  return {
+    ...state,
+    playerHands: sanitizedHands,
+    market: state.market.map(() => ({ id: 'hidden', number: 0, suit: 'Hidden', type: 'normal' })),
+  }
 }

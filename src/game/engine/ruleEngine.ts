@@ -1,61 +1,97 @@
-const MAX_ACTIVE_RULES = 2
-const CHAOTIC_RULE_COOLDOWN_ROUNDS = 2
+import {
+  RULE_POOL,
+  RULE_CONFLICTS,
+  RuleDefinition,
+  RuleTier,
+  MAX_ACTIVE_RULES,
+  CHAOTIC_RULE_COOLDOWN_ROUNDS,
+} from '../constants/rules'
+import type { ActiveRuleState } from '../../types/game'
 
-export type RuleTier = 'light' | 'moderate' | 'chaotic'
-
-export interface GameRule {
-  id: string
-  name: string
-  description: string
-  tier: RuleTier
+export function getEligibleRulePool(currentRound: number): RuleDefinition[] {
+  if (currentRound <= 2) {
+    return RULE_POOL.filter((r) => r.tier === 'light')
+  }
+  if (currentRound <= 4) {
+    return RULE_POOL.filter((r) => r.tier === 'light' || r.tier === 'moderate')
+  }
+  return RULE_POOL
 }
 
-const RULE_POOL: GameRule[] = [
-  { id: 'reverse_order', name: 'Reverse Order', description: 'Turn order reverses', tier: 'light' },
-  { id: 'skip_one', name: 'Skip One', description: 'Every second player is skipped', tier: 'light' },
-  { id: 'double_draw', name: 'Double Draw', description: 'Drawing from market draws 2 cards', tier: 'moderate' },
-  { id: 'wild_suit', name: 'Wild Suit', description: 'All suits are considered matching', tier: 'moderate' },
-  { id: 'silent_round', name: 'Silent Round', description: 'No abilities can be used', tier: 'moderate' },
-  { id: 'chaos_swap', name: 'Chaos Swap', description: 'All players pass one card left', tier: 'chaotic' },
-  { id: 'blind_play', name: 'Blind Play', description: 'Cards are played face down', tier: 'chaotic' },
-  { id: 'tender_double', name: 'Tender Double', description: 'Tender loser takes double penalty', tier: 'chaotic' },
-]
+export function hasRuleConflict(activeRules: ActiveRuleState[], newRuleId: string): boolean {
+  const activeIds = activeRules.map((r) => r.ruleId)
 
-export function getRandomRule(excludeIds: string[]): GameRule | null {
-  const available = RULE_POOL.filter((r) => !excludeIds.includes(r.id))
-
-  if (available.length === 0) {
-    return null
+  for (const [r1, r2] of RULE_CONFLICTS) {
+    if ((r1 === newRuleId && activeIds.includes(r2)) || (r2 === newRuleId && activeIds.includes(r1))) {
+      return true
+    }
   }
 
-  return available[Math.floor(Math.random() * available.length)]
+  return false
 }
 
 export function canActivateRule(
-  activeRules: GameRule[],
-  newRuleTier: RuleTier,
+  activeRules: ActiveRuleState[],
+  ruleInput: RuleTier | RuleDefinition,
   lastChaoticRound: number,
   currentRound: number,
 ): { allowed: boolean; reason?: string } {
-  if (activeRules.length >= MAX_ACTIVE_RULES) {
-    return { allowed: false, reason: `Maximum ${MAX_ACTIVE_RULES} active rules` }
+  const tier = typeof ruleInput === 'string' ? ruleInput : ruleInput.tier
+  const ruleId = typeof ruleInput === 'string' ? '' : ruleInput.id
+
+  if (tier === 'chaotic' && lastChaoticRound > 0 && currentRound - lastChaoticRound <= CHAOTIC_RULE_COOLDOWN_ROUNDS) {
+    return { allowed: false, reason: 'Chaotic rules are on a 2-round cooldown' }
   }
 
-  if (newRuleTier === 'chaotic' && currentRound - lastChaoticRound < CHAOTIC_RULE_COOLDOWN_ROUNDS) {
-    return { allowed: false, reason: 'Chaotic rules are on cooldown' }
+  if (ruleId && hasRuleConflict(activeRules, ruleId)) {
+    return { allowed: false, reason: 'This rule conflicts with an existing active rule' }
   }
 
   return { allowed: true }
 }
 
-export function removeExpiredRules(activeRules: GameRule[], currentRound: number): GameRule[] {
-  return activeRules.filter((rule) => {
-    if (rule.tier === 'chaotic') {
-      return false
-    }
+export function addRuleToActive(
+  activeRules: ActiveRuleState[],
+  ruleToActivate: RuleDefinition,
+  currentRound: number,
+): { nextActiveRules: ActiveRuleState[]; removedRule: ActiveRuleState | null } {
+  let removedRule: ActiveRuleState | null = null
+  let currentList = [...activeRules]
 
-    return true
-  })
+  // If already at MAX_ACTIVE_RULES (2), FIFO remove oldest rule
+  if (currentList.length >= MAX_ACTIVE_RULES) {
+    removedRule = currentList[0]
+    currentList = currentList.slice(1)
+  }
+
+  const newRuleState: ActiveRuleState = {
+    ruleId: ruleToActivate.id,
+    name: ruleToActivate.name,
+    description: ruleToActivate.description,
+    tier: ruleToActivate.tier,
+    activatedRound: currentRound,
+    expiresRound: currentRound + ruleToActivate.lifespanRounds,
+  }
+
+  currentList.push(newRuleState)
+
+  return { nextActiveRules: currentList, removedRule }
 }
 
-export { MAX_ACTIVE_RULES, CHAOTIC_RULE_COOLDOWN_ROUNDS }
+export function processRoundEndRules(
+  activeRules: ActiveRuleState[],
+  currentRound: number,
+): { remainingRules: ActiveRuleState[]; expiredRules: ActiveRuleState[] } {
+  const remainingRules: ActiveRuleState[] = []
+  const expiredRules: ActiveRuleState[] = []
+
+  for (const rule of activeRules) {
+    if (currentRound >= rule.expiresRound) {
+      expiredRules.push(rule)
+    } else {
+      remainingRules.push(rule)
+    }
+  }
+
+  return { remainingRules, expiredRules }
+}

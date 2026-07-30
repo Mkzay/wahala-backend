@@ -1,78 +1,114 @@
 import { db } from '../db/index'
 import { classXP } from '../db/schema/classXP'
+import { users } from '../db/schema/users'
 import { eq, and } from 'drizzle-orm'
-import { AppError } from '../utils/appError'
+import {
+  XP_FIRST_PLACE,
+  XP_SECOND_PLACE,
+  XP_TENDER_LOSER,
+  XP_MOST_COMBOS_BONUS,
+  XP_MOST_CHAOS_BONUS,
+  CLASS_COMMITMENT_XP_BONUS,
+  COINS_WIN,
+  COINS_SURVIVE,
+  CLASS_LEVEL_THRESHOLDS,
+} from '../game/constants/rules'
 
 export interface XPBonus {
-  type: string
+  type: 'most_combos' | 'most_chaos'
   amount: number
 }
 
-export interface ClassXPResult {
-  userId: string
-  className: string
-  xp: number
-  level: number
-  timesUsed: number
+export interface RoundRewardCalculation {
+  baseXp: number
+  bonusesXp: number
+  commitmentBonusXp: number
+  totalXp: number
+  coins: number
 }
 
-export interface LevelUpResult {
-  userId: string
-  className: string
-  newLevel: number
-  unlockedAbility: string | null
+export function calculateRoundReward(
+  position: number,
+  isTenderLoser: boolean,
+  sameClassCommitment: boolean,
+  bonuses: XPBonus[] = [],
+  chaosActionsCount: number = 0,
+): RoundRewardCalculation {
+  let baseXp = 0
+  if (position === 1) baseXp = XP_FIRST_PLACE
+  else if (position === 2) baseXp = XP_SECOND_PLACE
+  else if (isTenderLoser) baseXp = XP_TENDER_LOSER
+  else baseXp = XP_SECOND_PLACE // standard participation / 3rd+ place
+
+  const bonusSum = bonuses.reduce((sum, b) => sum + b.amount, 0)
+  let subtotal = baseXp + bonusSum
+
+  let commitmentBonusXp = 0
+  if (sameClassCommitment) {
+    commitmentBonusXp = Math.round(subtotal * CLASS_COMMITMENT_XP_BONUS)
+  }
+
+  const totalXp = subtotal + commitmentBonusXp
+
+  let coins = position === 1 ? COINS_WIN : COINS_SURVIVE
+  if (chaosActionsCount > 0) {
+    coins += Math.min(20, chaosActionsCount * 10)
+  }
+
+  return {
+    baseXp,
+    bonusesXp: bonusSum,
+    commitmentBonusXp,
+    totalXp,
+    coins,
+  }
 }
 
-export const XP_FIRST_PLACE = 100
-export const XP_SECOND_PLACE = 60
-export const XP_TENDER_LOSER = 20
-export const XP_MOST_COMBOS_BONUS = 20
-export const XP_MOST_CHAOS_BONUS = 20
-
-export const COINS_WIN = 50
-export const COINS_SURVIVE = 20
-export const COINS_ACTION_MIN = 10
-export const COINS_ACTION_MAX = 20
-
-export const CLASS_LEVEL_THRESHOLDS = [0, 100, 250, 450, 700, 1000]
-
-export function calculateRoundXP(position: number, bonuses: XPBonus[]): number {
-  let base = 0
-
-  if (position === 1) base = XP_FIRST_PLACE
-  else if (position === 2) base = XP_SECOND_PLACE
-  else base = XP_TENDER_LOSER
-
-  const bonusTotal = bonuses.reduce((sum, b) => sum + b.amount, 0)
-
-  return base + bonusTotal
+export function calculateLevel(xp: number): number {
+  for (let i = CLASS_LEVEL_THRESHOLDS.length - 1; i >= 0; i--) {
+    if (xp >= CLASS_LEVEL_THRESHOLDS[i]) {
+      return i + 1
+    }
+  }
+  return 1
 }
 
-export function calculateCoinReward(position: number): number {
-  if (position === 1) return COINS_WIN
-
-  return COINS_SURVIVE
-}
-
-export async function applyXPToClass(
+export async function applyXPAndCoinsToUser(
   userId: string,
   className: string,
-  xp: number,
-): Promise<ClassXPResult> {
+  xpToAdd: number,
+  coinsToAdd: number,
+) {
+  // 1. Update user coins & total XP
+  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1)
+  if (user) {
+    const nextTotalXp = user.totalXp + xpToAdd
+    const nextCoins = user.coins + coinsToAdd
+    const nextOverallLevel = calculateLevel(nextTotalXp)
+
+    await db
+      .update(users)
+      .set({
+        totalXp: nextTotalXp,
+        coins: nextCoins,
+        overallLevel: nextOverallLevel,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId))
+  }
+
+  // 2. Update per-class XP
   const [existing] = await db
     .select()
     .from(classXP)
-    .where(and(
-      eq(classXP.userId, userId),
-      eq(classXP.className, className),
-    ))
+    .where(and(eq(classXP.userId, userId), eq(classXP.className, className)))
     .limit(1)
 
   if (existing) {
-    const newXp = existing.xp + xp
+    const newXp = existing.xp + xpToAdd
     const newLevel = calculateLevel(newXp)
 
-    const [updated] = await db
+    await db
       .update(classXP)
       .set({
         xp: newXp,
@@ -80,85 +116,14 @@ export async function applyXPToClass(
         timesUsed: existing.timesUsed + 1,
       })
       .where(eq(classXP.id, existing.id))
-      .returning()
-
-    return {
-      userId: updated.userId,
-      className: updated.className,
-      xp: updated.xp,
-      level: updated.level,
-      timesUsed: updated.timesUsed,
-    }
-  }
-
-  const newLevel = calculateLevel(xp)
-
-  const [created] = await db
-    .insert(classXP)
-    .values({
+  } else {
+    const newLevel = calculateLevel(xpToAdd)
+    await db.insert(classXP).values({
       userId,
       className,
-      xp,
+      xp: xpToAdd,
       level: newLevel,
       timesUsed: 1,
     })
-    .returning()
-
-  return {
-    userId: created.userId,
-    className: created.className,
-    xp: created.xp,
-    level: created.level,
-    timesUsed: created.timesUsed,
   }
-}
-
-export async function checkLevelUp(userId: string, className: string): Promise<LevelUpResult | null> {
-  const [entry] = await db
-    .select()
-    .from(classXP)
-    .where(and(
-      eq(classXP.userId, userId),
-      eq(classXP.className, className),
-    ))
-    .limit(1)
-
-  if (!entry) {
-    return null
-  }
-
-  const currentLevel = entry.level
-  const newLevel = calculateLevel(entry.xp)
-
-  if (newLevel > currentLevel) {
-    return {
-      userId,
-      className,
-      newLevel,
-      unlockedAbility: getAbilityForLevel(newLevel),
-    }
-  }
-
-  return null
-}
-
-function calculateLevel(xp: number): number {
-  for (let i = CLASS_LEVEL_THRESHOLDS.length - 1; i >= 0; i--) {
-    if (xp >= CLASS_LEVEL_THRESHOLDS[i]) {
-      return i + 1
-    }
-  }
-
-  return 1
-}
-
-function getAbilityForLevel(level: number): string | null {
-  const abilities: Record<number, string> = {
-    2: 'quickDraw',
-    3: 'cardPeek',
-    4: 'doubleDown',
-    5: 'masterStrike',
-  }
-
-  return abilities[level] ?? null
 }

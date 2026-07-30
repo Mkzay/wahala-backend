@@ -1,46 +1,73 @@
-export type ClassName = 'joker' | 'wall' | 'striker' | 'mastermind'
+import type { ClassName } from '../constants/classes'
 
 export interface Ability {
   id: string
   name: string
   className: ClassName
   description: string
-  cooldownRounds: number
-  levelRequired: number
+  tier: 'moderate'
 }
 
-const ABILITIES: Record<string, Ability> = {
-  joker_shift: {
-    id: 'joker_shift',
-    name: 'Suit Shift',
+export const ABILITIES: Record<string, Ability> = {
+  // Joker abilities
+  mirror_play: {
+    id: 'mirror_play',
+    name: 'Mirror Play',
     className: 'joker',
-    description: 'Change the active card suit to any suit of your choice',
-    cooldownRounds: 1,
-    levelRequired: 1,
+    description: 'When targeted by a penalty, reflect it to the original attacker or chosen player (1 per round).',
+    tier: 'moderate',
   },
-  wall_barrier: {
-    id: 'wall_barrier',
-    name: 'Barrier',
+  rule_twist: {
+    id: 'rule_twist',
+    name: 'Rule Twist',
+    className: 'joker',
+    description: 'Temporarily change the active suit or number for the next player only.',
+    tier: 'moderate',
+  },
+  // Wall abilities
+  block: {
+    id: 'block',
+    name: 'Block',
     className: 'wall',
-    description: 'Skip your next turn without drawing a penalty card',
-    cooldownRounds: 2,
-    levelRequired: 1,
+    description: 'Negate any one incoming penalty or effect targeting you.',
+    tier: 'moderate',
   },
-  striker_force: {
-    id: 'striker_force',
-    name: 'Force Play',
+  hold_ground: {
+    id: 'hold_ground',
+    name: 'Hold Ground',
+    className: 'wall',
+    description: 'When forced to draw cards, reduce the amount by half (rounded up).',
+    tier: 'moderate',
+  },
+  // Striker abilities
+  double_down: {
+    id: 'double_down',
+    name: 'Double Down',
     className: 'striker',
-    description: 'Force the next player to play a specific suit',
-    cooldownRounds: 2,
-    levelRequired: 1,
+    description: 'Double the effect of penalty cards you play (Pick 2 -> Pick 4, Pick 3 -> Pick 6).',
+    tier: 'moderate',
   },
-  mastermind_peek: {
-    id: 'mastermind_peek',
-    name: 'Mind Peek',
+  relentless: {
+    id: 'relentless',
+    name: 'Relentless',
+    className: 'striker',
+    description: 'After a successful attack on another player, immediately play one more valid card.',
+    tier: 'moderate',
+  },
+  // Mastermind abilities
+  perfect_setup: {
+    id: 'perfect_setup',
+    name: 'Perfect Setup',
     className: 'mastermind',
-    description: 'View the next player\'s hand',
-    cooldownRounds: 3,
-    levelRequired: 1,
+    description: 'Swap one card in your hand with one blind draw from the market.',
+    tier: 'moderate',
+  },
+  combo_boost: {
+    id: 'combo_boost',
+    name: 'Combo Boost',
+    className: 'mastermind',
+    description: 'When you play a combo, the final card in the sequence gains +1 to its effect.',
+    tier: 'moderate',
   },
 }
 
@@ -55,7 +82,6 @@ export function getClassAbilities(className: ClassName): Ability[] {
 export function validateAbilityUse(
   abilityId: string,
   className: ClassName | null,
-  classLevel: number,
   abilityAlreadyUsed: boolean,
 ): { valid: boolean; reason?: string } {
   const ability = ABILITIES[abilityId]
@@ -65,15 +91,11 @@ export function validateAbilityUse(
   }
 
   if (ability.className !== className) {
-    return { valid: false, reason: 'Ability does not belong to your class' }
-  }
-
-  if (classLevel < ability.levelRequired) {
-    return { valid: false, reason: 'Class level too low for this ability' }
+    return { valid: false, reason: `Ability ${ability.name} belongs to ${ability.className}, but you are a ${className ?? 'none'}` }
   }
 
   if (abilityAlreadyUsed) {
-    return { valid: false, reason: 'Ability already used this round' }
+    return { valid: false, reason: 'You have already used your class ability for this round' }
   }
 
   return { valid: true }

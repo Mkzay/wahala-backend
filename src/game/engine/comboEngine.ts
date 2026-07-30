@@ -1,3 +1,5 @@
+import type { Card } from '../../utils/deck'
+
 export type ComboType = 'suitStreak' | 'numberMatch' | 'chaosCascade' | 'checkUpBurst'
 
 export interface Combo {
@@ -7,105 +9,74 @@ export interface Combo {
   bonusXp: number
 }
 
-export interface ComboDetectionContext {
-  playedCard: { number: number; suit: string }
-  previousCard: { number: number; suit: string } | null
+export interface ComboContext {
+  playedCard: Card
+  previousCard: Card | null
   comboChainLength: number
-  activeRules: string[]
+  hasMastermindComboBoost?: boolean
 }
 
-const SUIT_STREAK_MIN = 3
-const NUMBER_MATCH_MIN = 2
-const MAX_CHAIN_LENGTH = 3
-const CHAOS_CASCADE_MAX = 3
-
-const COMBO_BONUS_XP: Record<ComboType, number> = {
+const COMBO_XP_BONUS: Record<ComboType, number> = {
   suitStreak: 15,
   numberMatch: 10,
   chaosCascade: 25,
   checkUpBurst: 30,
 }
 
-export function detectCombo(context: ComboDetectionContext): Combo | null {
+export function detectCombo(context: ComboContext, playerId: string): Combo | null {
   if (!context.previousCard) {
     return null
   }
 
-  if (context.comboChainLength >= MAX_CHAIN_LENGTH) {
-    return null
-  }
-
-  const suitStreakCombo = detectSuitStreak(context)
-
-  if (suitStreakCombo) {
-    return suitStreakCombo
-  }
-
-  const numberMatchCombo = detectNumberMatch(context)
-
-  if (numberMatchCombo) {
-    return numberMatchCombo
-  }
-
-  if (context.activeRules.includes('chaos_swap') && context.comboChainLength < CHAOS_CASCADE_MAX) {
+  // Same number played consecutively
+  if (context.playedCard.number === context.previousCard.number && context.playedCard.number < 20) {
+    const chainLength = context.comboChainLength + 1
     return {
-      type: 'chaosCascade',
-      playerId: '',
-      chainLength: context.comboChainLength + 1,
-      bonusXp: COMBO_BONUS_XP.chaosCascade,
+      type: 'numberMatch',
+      playerId,
+      chainLength,
+      bonusXp: COMBO_XP_BONUS.numberMatch,
+    }
+  }
+
+  // Rapid same suit
+  if (context.playedCard.suit === context.previousCard.suit && context.playedCard.suit !== 'Wild') {
+    const chainLength = context.comboChainLength + 1
+    if (chainLength >= 2) {
+      return {
+        type: 'suitStreak',
+        playerId,
+        chainLength,
+        bonusXp: COMBO_XP_BONUS.suitStreak,
+      }
     }
   }
 
   return null
 }
 
-function detectSuitStreak(context: ComboDetectionContext): Combo | null {
-  if (context.playedCard.suit !== context.previousCard?.suit) {
-    return null
+export function calculateStackedPenalty(
+  playedCardType: string,
+  existingPenalty: number,
+  isDoubleDown: boolean,
+  isDoubleMarketRule: boolean,
+  hasMastermindComboBoost: boolean,
+): number {
+  let baseAddition = 0
+  if (playedCardType === 'pick_2') baseAddition = 2
+  if (playedCardType === 'pick_3') baseAddition = 3
+
+  if (isDoubleDown) {
+    baseAddition *= 2
   }
 
-  const streakLength = context.comboChainLength + 1
-
-  if (streakLength < SUIT_STREAK_MIN) {
-    return null
+  if (isDoubleMarketRule) {
+    baseAddition *= 2
   }
 
-  return {
-    type: 'suitStreak',
-    playerId: '',
-    chainLength: streakLength,
-    bonusXp: COMBO_BONUS_XP.suitStreak,
+  if (hasMastermindComboBoost && baseAddition > 0) {
+    baseAddition += 1
   }
+
+  return existingPenalty + baseAddition
 }
-
-function detectNumberMatch(context: ComboDetectionContext): Combo | null {
-  if (context.playedCard.number !== context.previousCard?.number) {
-    return null
-  }
-
-  const matchLength = context.comboChainLength + 1
-
-  if (matchLength < NUMBER_MATCH_MIN) {
-    return null
-  }
-
-  return {
-    type: 'numberMatch',
-    playerId: '',
-    chainLength: matchLength,
-    bonusXp: COMBO_BONUS_XP.numberMatch,
-  }
-}
-
-export function resolveCombo(combo: Combo, activeRules: string[]): { applyImmediate: boolean; bonusMultiplier: number } {
-  switch (combo.type) {
-    case 'checkUpBurst':
-      return { applyImmediate: true, bonusMultiplier: 2.0 }
-    case 'chaosCascade':
-      return { applyImmediate: true, bonusMultiplier: 1.5 }
-    default:
-      return { applyImmediate: false, bonusMultiplier: 1.0 }
-  }
-}
-
-export { MAX_CHAIN_LENGTH, SUIT_STREAK_MIN, NUMBER_MATCH_MIN, CHAOS_CASCADE_MAX }

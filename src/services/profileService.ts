@@ -7,6 +7,8 @@ import type { Profile, PublicProfile } from '../types/user'
 import type { PaginatedResult } from '../types/api'
 import type { GameHistory } from '../types/game'
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 function toProfile(user: typeof users.$inferSelect): Profile {
   return {
     id: user.id,
@@ -30,6 +32,10 @@ function toPublicProfile(user: typeof users.$inferSelect): PublicProfile {
 }
 
 export async function getMyProfile(userId: string): Promise<Profile> {
+  if (!UUID_REGEX.test(userId)) {
+    throw new AppError('NOT_FOUND', 'User not found.', 404)
+  }
+
   const [user] = await db
     .select()
     .from(users)
@@ -44,11 +50,25 @@ export async function getMyProfile(userId: string): Promise<Profile> {
 }
 
 export async function getPublicProfile(targetUserId: string): Promise<PublicProfile> {
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, targetUserId))
-    .limit(1)
+  const isUuid = UUID_REGEX.test(targetUserId)
+  let user: typeof users.$inferSelect | undefined
+
+  if (isUuid) {
+    const [found] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, targetUserId))
+      .limit(1)
+    user = found
+  } else {
+    // Allow lookup by username if targetUserId is a string handle like "preview-user"
+    const [found] = await db
+      .select()
+      .from(users)
+      .where(eq(users.username, targetUserId))
+      .limit(1)
+    user = found
+  }
 
   if (!user) {
     throw new AppError('NOT_FOUND', 'User not found.', 404)
@@ -61,6 +81,10 @@ export async function updateProfile(
   userId: string,
   data: { username?: string; email?: string },
 ): Promise<Profile> {
+  if (!UUID_REGEX.test(userId)) {
+    throw new AppError('NOT_FOUND', 'User not found.', 404)
+  }
+
   const [user] = await db
     .select()
     .from(users)
@@ -109,6 +133,10 @@ export async function changePassword(
   currentPassword: string,
   newPassword: string,
 ): Promise<void> {
+  if (!UUID_REGEX.test(userId)) {
+    throw new AppError('NOT_FOUND', 'User not found.', 404)
+  }
+
   const [user] = await db
     .select()
     .from(users)
@@ -138,7 +166,6 @@ export async function getGameHistory(
   page: number,
   limit: number,
 ): Promise<PaginatedResult<GameHistory>> {
-  // TODO: Query game_history table with pagination
   return {
     items: [],
     meta: { page, total: 0 },

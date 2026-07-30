@@ -1,10 +1,45 @@
+import type { Card } from '../utils/deck'
+import type { Suit } from '../game/constants/cards'
+import type { ClassName } from '../game/constants/classes'
+import type { RuleTier } from '../game/constants/rules'
+
 export type GameMode = 'classic' | 'progression'
 export type GameStatus = 'active' | 'finished'
-export type RuleType = 'light' | 'moderate' | 'chaotic'
 export type PlayerStatus = 'active' | 'eliminated' | 'spectating'
 export type GamePhase = 'waiting' | 'classSelection' | 'shop' | 'roundActive' | 'roundEnded' | 'gameEnded'
 export type TurnPhase = 'turnStart' | 'awaitingPlay' | 'reactionWindow'
 export type ComboType = 'suitStreak' | 'numberMatch' | 'chaosCascade' | 'checkUpBurst'
+
+export interface ActiveRuleState {
+  ruleId: string
+  name: string
+  description: string
+  tier: RuleTier
+  activatedRound: number
+  expiresRound: number
+}
+
+export interface ReactionWindow {
+  targetUserId: string
+  attackerUserId: string
+  penaltyType: 'pick_2' | 'pick_3' | 'custom_effect'
+  penaltyAmount: number
+  expiresAtMs: number
+}
+
+export interface GamePlayer {
+  userId: string
+  username: string
+  cardCount: number
+  status: PlayerStatus
+  class: ClassName | null
+  previousClass: ClassName | null
+  abilityUsed: boolean
+  activeShield: boolean
+  comboBoostActive: boolean
+  cardValueSum: number
+  cumulativeScore: number
+}
 
 export interface GameState {
   gameId: string
@@ -17,22 +52,31 @@ export interface GameState {
   status: GameStatus
   currentTurnPlayerId: string | null
   turnOrder: string[]
+  isClockwise: boolean
   players: GamePlayer[]
-  activeRules: string[]
-  marketCount: number
-  deckCount: number
+  playerHands: Record<string, Card[]>
+  market: Card[]
+  discardPile: Card[]
+  activeCard: Card | null
+  declaredSuit: Suit | null
+  activeRules: ActiveRuleState[]
+  lastChaoticRound: number
   timerSeconds: number | null
-  reactionWindowEndsAtMs: number | null
+  reactionWindow: ReactionWindow | null
   comboChainLength: number
+  lastPlayedCard: Card | null
   winnerId: string | null
 }
 
-export interface GamePlayer {
+export interface GameHistory {
+  id: string
+  gameId: string
   userId: string
-  username: string
-  cardCount: number
-  status: PlayerStatus
-  class: string | null
-  abilityUsed: boolean
-  cardValueSum: number
+  position: number
+  gameMode: string
+  playerCount: number
+  xpEarned: number
+  coinsEarned: number
+  classMostUsed: string | null
+  playedAt: string
 }
