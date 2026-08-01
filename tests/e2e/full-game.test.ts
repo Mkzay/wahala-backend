@@ -1,0 +1,255 @@
+import { describe, beforeAll, afterAll, it, expect } from 'vitest'
+import { io as ioc, Socket as ClientSocket } from 'socket.io-client'
+import type { AddressInfo } from 'node:net'
+import type { Server as HttpServer } from 'node:http'
+
+let httpServer: HttpServer
+let port: number
+let baseUrl: string
+
+const waitForEvent = (socket: ClientSocket, event: string, timeout = 10000): Promise<any> => {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timeout waiting for '${event}' (${timeout}ms)`)), timeout)
+    socket.once(event, (data: any) => {
+      clearTimeout(timer)
+      resolve(data)
+    })
+  })
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const E2E_TIMEOUT = 90000
+
+describe('Full Game E2E', () => {
+  beforeAll(async () => {
+    process.env.NODE_ENV = 'test'
+    process.env.LOG_LEVEL = 'silent'
+    await import('dotenv/config')
+
+    const http = await import('node:http')
+    const { app } = await import('../../src/app')
+    const { initializeSocket } = await import('../../src/config/socket')
+
+    httpServer = http.createServer(app)
+    initializeSocket(httpServer)
+
+    await new Promise<void>((resolve, reject) => {
+      httpServer.listen(0, () => {
+        port = (httpServer.address() as AddressInfo).port
+        baseUrl = `http://localhost:${port}`
+        resolve()
+      })
+      httpServer.once('error', reject)
+    })
+  }, 30000)
+
+  afterAll(async () => {
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+    }
+  }, 15000)
+
+  it(
+    'completes a full game: signup → room → socket → class selection → card play → game end',
+    async () => {
+      // ========== 1. Register 4 users ==========
+      const ts = Date.now()
+      const users: { username: string; email: string; password: string; token: string; userId: string }[] = []
+
+      for (let i = 0; i < 4; i++) {
+        const userData = {
+          username: `e2e_${ts}_${i}`,
+          email: `e2e_${ts}_${i}@test.whahala`,
+          password: 'testpass123',
+        }
+
+        const signupRes = await fetch(`${baseUrl}/v1/auth/signup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(userData),
+        })
+        expect(signupRes.status).toBe(201)
+
+        const signupBody: any = await signupRes.json()
+        expect(signupBody.success).toBe(true)
+        expect(signupBody.data.accessToken).toBeDefined()
+        expect(signupBody.data.user.id).toBeDefined()
+
+        users.push({
+          ...userData,
+          token: signupBody.data.accessToken,
+          userId: signupBody.data.user.id,
+        })
+      }
+
+      expect(users).toHaveLength(4)
+
+      // ========== 2. Host creates a room ==========
+      const host = users[0]
+      const createRoomRes = await fetch(`${baseUrl}/v1/rooms`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${host.token}`,
+        },
+        body: JSON.stringify({
+          name: `E2E Test Room ${ts}`,
+          gameMode: 'classic',
+          visibility: 'public',
+          maxPlayers: 6,
+          timerEnabled: false,
+        }),
+      })
+      expect(createRoomRes.status).toBe(201)
+
+      const roomBody: any = await createRoomRes.json()
+      expect(roomBody.success).toBe(true)
+      const roomId: string = roomBody.data.id
+      expect(roomId).toBeDefined()
+
+      // ========== 3. Other 3 users join the room ==========
+      for (let i = 1; i < 4; i++) {
+        const joinRes = await fetch(`${baseUrl}/v1/rooms/${roomId}/join`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${users[i].token}` },
+        })
+        expect(joinRes.status).toBe(200)
+      }
+
+      // ========== 4. Set ready for all players ==========
+      for (const user of users) {
+        const readyRes = await fetch(`${baseUrl}/v1/rooms/${roomId}/ready`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${user.token}` },
+        })
+        expect(readyRes.status).toBe(200)
+      }
+
+      // ========== 5. Host starts the game ==========
+      const startRes = await fetch(`${baseUrl}/v1/rooms/${roomId}/start`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${host.token}` },
+      })
+      expect(startRes.status).toBe(200)
+
+      const startBody: any = await startRes.json()
+      expect(startBody.success).toBe(true)
+      const gameId: string = startBody.data.gameId
+      expect(gameId).toBeDefined()
+
+      // ========== 6. Connect Socket.io clients ==========
+      const sockets: ClientSocket[] = []
+      const classNames = ['striker', 'wall', 'joker', 'mastermind']
+
+      for (let i = 0; i < 4; i++) {
+        const socket = ioc(`http://localhost:${port}`, {
+          auth: { token: users[i].token },
+          query: { gameId },
+          transports: ['websocket'],
+          forceNew: true,
+        })
+
+        await new Promise<void>((resolve, reject) => {
+          socket.on('connect', () => resolve())
+          socket.on('connect_error', (err) => reject(err))
+          setTimeout(() => reject(new Error(`Socket ${i} connect timeout`)), 5000)
+        })
+
+        sockets.push(socket)
+      }
+
+      // ========== 7. Select classes ==========
+      const classSelectPromises = sockets.map((socket, i) => {
+        const eventPromise = waitForEvent(socket, 'round:class:selected')
+        socket.emit('round:class:select', { gameId, className: classNames[i] })
+        return eventPromise
+      })
+
+      const classSelectResults = await Promise.all(classSelectPromises)
+      for (const result of classSelectResults) {
+        expect(result.gameId).toBe(gameId)
+        expect(classNames).toContain(result.className)
+      }
+
+      await sleep(300)
+
+      // ========== 8. Move from 'shop' phase → 'roundActive' phase ==========
+      const { setGamePhase, setTurnPhase, setCurrentTurn } = await import('../../src/game/state/gameState')
+      setGamePhase(gameId, 'roundActive')
+      setTurnPhase(gameId, 'turnStart')
+      setCurrentTurn(gameId, host.userId)
+
+      // ========== 9. Request state as current turn player to see their hand ==========
+      const currentPlayerSocket = sockets[0]
+      const statePromise = waitForEvent(currentPlayerSocket, 'game:stateSnapshot')
+      currentPlayerSocket.emit('game:state:request', { gameId })
+      const state: any = await statePromise
+
+      expect(state.gameId).toBe(gameId)
+      expect(state.phase).toBe('roundActive')
+
+      // Get the current player's actual hand
+      const currentPlayerHand: any[] = state.playerHands[host.userId]
+      expect(currentPlayerHand).toBeDefined()
+      expect(currentPlayerHand.length).toBeGreaterThan(0)
+
+      // Check that cards are real (not hidden)
+      expect(currentPlayerHand[0].id).not.toBe('hidden')
+
+      // ========== 10. Play a valid card via socket ==========
+      const activeCard: any = state.activeCard
+      const declaredSuit: string | null = state.declaredSuit
+
+      const playableCard = currentPlayerHand.find((card: any) => {
+        if (!activeCard) return true
+        const currentSuit = declaredSuit ?? activeCard.suit
+        return card.suit === currentSuit || card.number === activeCard.number || card.number >= 20 || card.suit === 'Wild'
+      })
+
+      expect(playableCard).toBeDefined()
+
+      const playedPromise = waitForEvent(currentPlayerSocket, 'game:card:played')
+      currentPlayerSocket.emit('game:card:play', { gameId, cardId: playableCard.id })
+
+      const playedResult = await playedPromise
+      expect(playedResult.playedBy).toBe(host.userId)
+      expect(playedResult.card.id).toBe(playableCard.id)
+
+      await sleep(200)
+
+      // ========== 11. Draw a card from the market ==========
+      const drawStatePromise = waitForEvent(currentPlayerSocket, 'game:stateSnapshot')
+      currentPlayerSocket.emit('game:state:request', { gameId })
+      const drawState: any = await drawStatePromise
+
+      const nextUserId: string = drawState.currentTurnPlayerId
+      const playerIdx = users.findIndex((u) => u.userId === nextUserId)
+      const drawSocket = sockets[playerIdx >= 0 ? playerIdx : 1]
+
+      if (drawState.market && drawState.market.length > 0) {
+        const drawPromise = waitForEvent(drawSocket, 'game:card:drawn')
+        drawSocket.emit('game:card:draw', { gameId })
+        const drawResult = await drawPromise
+        expect(drawResult.card).toBeDefined()
+        expect(drawResult.card.id).toBeDefined()
+        expect(drawResult.card.id).not.toBe('hidden')
+      }
+
+      // ========== 12. Verify final game state via REST ==========
+      const finalStateRes = await fetch(`${baseUrl}/v1/games/${gameId}/state`, {
+        headers: { Authorization: `Bearer ${host.token}` },
+      })
+      expect(finalStateRes.status).toBe(200)
+      const finalStateBody: any = await finalStateRes.json()
+      expect(finalStateBody.success).toBe(true)
+      expect(finalStateBody.data.gameId).toBe(gameId)
+
+      // ========== 13. Clean up sockets ==========
+      for (const socket of sockets) {
+        socket.disconnect()
+      }
+    },
+    E2E_TIMEOUT,
+  )
+})

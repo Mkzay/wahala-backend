@@ -1,7 +1,8 @@
 import { db } from '../db/index'
 import { rooms } from '../db/schema/rooms'
 import { roomPlayers } from '../db/schema/roomPlayers'
-import { eq, and, like, ne } from 'drizzle-orm'
+import { users } from '../db/schema/users'
+import { eq, and, like, ne, sql } from 'drizzle-orm'
 import { AppError } from '../utils/appError'
 import type { Room, CreateRoomInput, UpdateRoomInput, RoomFilterParams, RoomReadyState } from '../types/room'
 import type { GameState } from '../types/game'
@@ -37,15 +38,21 @@ export async function createRoom(hostId: string, data: CreateRoomInput): Promise
   await db.insert(roomPlayers).values({
     roomId: room.id,
     userId: hostId,
-    isReady: false,
+    isReady: true,
   })
+
+  const [host] = await db
+    .select({ username: users.username })
+    .from(users)
+    .where(eq(users.id, hostId))
+    .limit(1)
 
   return {
     id: room.id,
     code: room.code,
     name: room.name,
     hostId: room.hostId,
-    hostUsername: '',
+    hostUsername: host?.username ?? '',
     gameMode: room.gameMode,
     visibility: room.visibility as Room['visibility'],
     maxPlayers: room.maxPlayers,
@@ -68,52 +75,84 @@ export async function getRooms(params: RoomFilterParams): Promise<Room[]> {
   }
 
   const result = await db
-    .select()
+    .select({
+      id: rooms.id,
+      code: rooms.code,
+      name: rooms.name,
+      hostId: rooms.hostId,
+      hostUsername: users.username,
+      gameMode: rooms.gameMode,
+      visibility: rooms.visibility,
+      maxPlayers: rooms.maxPlayers,
+      roundCount: rooms.roundCount,
+      timerEnabled: rooms.timerEnabled,
+      status: rooms.status,
+      playerCount: sql<number>`
+        (SELECT COUNT(*)::int FROM ${roomPlayers} WHERE ${roomPlayers.roomId} = ${rooms.id})
+      `,
+    })
     .from(rooms)
+    .leftJoin(users, eq(rooms.hostId, users.id))
     .where(and(...conditions))
     .limit(params.limit ?? 20)
     .offset(((params.page ?? 1) - 1) * (params.limit ?? 20))
 
-  return result.map((room) => ({
-    id: room.id,
-    code: room.code,
-    name: room.name,
-    hostId: room.hostId,
-    hostUsername: '',
-    gameMode: room.gameMode,
-    visibility: room.visibility as Room['visibility'],
-    maxPlayers: room.maxPlayers,
-    playerCount: 0,
-    roundCount: room.roundCount,
-    timerEnabled: room.timerEnabled,
-    status: room.status as Room['status'],
+  return result.map((row) => ({
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    hostId: row.hostId,
+    hostUsername: row.hostUsername ?? '',
+    gameMode: row.gameMode,
+    visibility: row.visibility as Room['visibility'],
+    maxPlayers: row.maxPlayers,
+    playerCount: row.playerCount,
+    roundCount: row.roundCount,
+    timerEnabled: row.timerEnabled,
+    status: row.status as Room['status'],
   }))
 }
 
 export async function getRoom(roomId: string): Promise<Room> {
-  const [room] = await db
-    .select()
+  const [result] = await db
+    .select({
+      id: rooms.id,
+      code: rooms.code,
+      name: rooms.name,
+      hostId: rooms.hostId,
+      hostUsername: users.username,
+      gameMode: rooms.gameMode,
+      visibility: rooms.visibility,
+      maxPlayers: rooms.maxPlayers,
+      roundCount: rooms.roundCount,
+      timerEnabled: rooms.timerEnabled,
+      status: rooms.status,
+      playerCount: sql<number>`
+        (SELECT COUNT(*)::int FROM ${roomPlayers} WHERE ${roomPlayers.roomId} = ${rooms.id})
+      `,
+    })
     .from(rooms)
+    .leftJoin(users, eq(rooms.hostId, users.id))
     .where(eq(rooms.id, roomId))
     .limit(1)
 
-  if (!room) {
+  if (!result) {
     throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
   }
 
   return {
-    id: room.id,
-    code: room.code,
-    name: room.name,
-    hostId: room.hostId,
-    hostUsername: '',
-    gameMode: room.gameMode,
-    visibility: room.visibility as Room['visibility'],
-    maxPlayers: room.maxPlayers,
-    playerCount: 0,
-    roundCount: room.roundCount,
-    timerEnabled: room.timerEnabled,
-    status: room.status as Room['status'],
+    id: result.id,
+    code: result.code,
+    name: result.name,
+    hostId: result.hostId,
+    hostUsername: result.hostUsername ?? '',
+    gameMode: result.gameMode,
+    visibility: result.visibility as Room['visibility'],
+    maxPlayers: result.maxPlayers,
+    playerCount: result.playerCount,
+    roundCount: result.roundCount,
+    timerEnabled: result.timerEnabled,
+    status: result.status as Room['status'],
   }
 }
 
@@ -261,7 +300,44 @@ export async function kickPlayer(roomId: string, hostId: string, targetId: strin
     ))
 }
 
+async function getRoomPlayers(roomId: string) {
+  return db
+    .select({
+      userId: roomPlayers.userId,
+      username: users.username,
+      isReady: roomPlayers.isReady,
+      joinedAt: roomPlayers.joinedAt,
+    })
+    .from(roomPlayers)
+    .leftJoin(users, eq(roomPlayers.userId, users.id))
+    .where(eq(roomPlayers.roomId, roomId))
+}
+
 export async function setReady(roomId: string, userId: string): Promise<RoomReadyState> {
+  const [room] = await db
+    .select({ hostId: rooms.hostId })
+    .from(rooms)
+    .where(eq(rooms.id, roomId))
+    .limit(1)
+
+  if (!room) {
+    throw new AppError('ROOM_NOT_FOUND', 'Room not found.', 404)
+  }
+
+  if (room.hostId === userId) {
+    const players = await getRoomPlayers(roomId)
+    return {
+      roomId,
+      players: players.map((p) => ({
+        userId: p.userId,
+        username: p.username ?? '',
+        isReady: p.isReady,
+        joinedAt: p.joinedAt.toISOString(),
+      })),
+      allReady: players.length > 0 && players.every((p) => p.isReady),
+    }
+  }
+
   const [player] = await db
     .select()
     .from(roomPlayers)
@@ -280,23 +356,49 @@ export async function setReady(roomId: string, userId: string): Promise<RoomRead
     .set({ isReady: !player.isReady })
     .where(eq(roomPlayers.id, player.id))
 
-  const players = await db
-    .select()
-    .from(roomPlayers)
-    .where(eq(roomPlayers.roomId, roomId))
-
-  const allReady = players.length > 0 && players.every((p) => p.isReady)
+  const players = await getRoomPlayers(roomId)
 
   return {
     roomId,
     players: players.map((p) => ({
       userId: p.userId,
-      username: '',
+      username: p.username ?? '',
       isReady: p.isReady,
       joinedAt: p.joinedAt.toISOString(),
     })),
-    allReady,
+    allReady: players.length > 0 && players.every((p) => p.isReady),
   }
+}
+
+export async function getReadyState(roomId: string): Promise<RoomReadyState> {
+  const players = await getRoomPlayers(roomId)
+
+  return {
+    roomId,
+    players: players.map((p) => ({
+      userId: p.userId,
+      username: p.username ?? '',
+      isReady: p.isReady,
+      joinedAt: p.joinedAt.toISOString(),
+    })),
+    allReady: players.length > 0 && players.every((p) => p.isReady),
+  }
+}
+
+export async function joinRoomByCode(code: string, userId: string): Promise<Room> {
+  const [room] = await db
+    .select()
+    .from(rooms)
+    .where(eq(rooms.code, code))
+    .limit(1)
+
+  if (!room) {
+    throw new AppError('ROOM_NOT_FOUND', 'No room found with that code.', 404)
+  }
+
+  await joinRoom(room.id, userId)
+
+  return getRoom(room.id)
 }
 
 export async function startGame(roomId: string, hostId: string): Promise<GameState> {

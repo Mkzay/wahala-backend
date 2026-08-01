@@ -28,3 +28,7 @@ export const roomQuerySchema = z.object({
 export const kickPlayerSchema = z.object({
   targetId: z.string().uuid(),
 })
+
+export const joinRoomByCodeSchema = z.object({
+  code: z.string().min(1).max(20),
+})

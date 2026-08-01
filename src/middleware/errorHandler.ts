@@ -5,11 +5,19 @@ import { logger } from '../config/logger'
 
 export function globalErrorHandler(
   err: Error,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ): void {
+  const context = {
+    method: req.method,
+    url: req.originalUrl,
+  }
+
   if (err instanceof ZodError) {
+    const fieldErrors = err.errors.map((e) => `${e.path.join('.')}: ${e.message}`)
+    logger.warn({ ...context, errors: fieldErrors }, `[VALIDATION_ERROR] ${req.method} ${req.originalUrl} - ${fieldErrors.join('; ')}`)
+
     res.status(400).json({
       success: false,
       error: {
@@ -23,6 +31,8 @@ export function globalErrorHandler(
   }
 
   if (err instanceof AppError) {
+    logger.warn({ ...context, code: err.code, statusCode: err.statusCode }, `[APP_ERROR] ${err.code} (${err.statusCode}): ${err.message}`)
+
     res.status(err.statusCode).json({
       success: false,
       error: {
@@ -34,7 +44,8 @@ export function globalErrorHandler(
     return
   }
 
-  logger.error({ err }, 'Unhandled error')
+  logger.error({ ...context, err }, `[INTERNAL_ERROR] ${req.method} ${req.originalUrl}: ${err.message}`)
+
   res.status(500).json({
     success: false,
     error: {

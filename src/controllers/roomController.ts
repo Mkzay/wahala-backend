@@ -6,6 +6,7 @@ import {
   updateRoomSchema,
   roomQuerySchema,
   kickPlayerSchema,
+  joinRoomByCodeSchema,
 } from '../schemas/rooms'
 
 function paramStr(param: string | string[] | undefined): string {
@@ -92,6 +93,25 @@ export async function kickPlayer(req: Request, res: Response, next: NextFunction
 export async function setReady(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const result = await roomService.setReady(paramStr(req.params.roomId), req.user!.sub)
+    res.json(success(result))
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function joinRoomByCode(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { code } = joinRoomByCodeSchema.parse(req.body)
+    const room = await roomService.joinRoomByCode(code, req.user!.sub)
+    res.json(success(room))
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function getReadyState(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const result = await roomService.getReadyState(paramStr(req.params.roomId))
     res.json(success(result))
   } catch (err) {
     next(err)

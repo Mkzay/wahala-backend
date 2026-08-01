@@ -34,6 +34,7 @@ Before writing code or running operations on `wahala-backend`, read the document
   - Shop & XP Service (Draw Peek, Shield Token, Combo Boost, round XP/coins distribution).
   - Server-Side Timers (20s turn timers, 5s penalty reaction window timers, 60s host disconnect grace period).
   - Socket Handlers & State Sanitization (`sanitizeGameStateForUser` prevents leaking private player hand cards over WebSockets).
+  - Development Logging Infrastructure (`requestLogger.ts`, formatted error logging in `globalErrorHandler`, socket connection/disconnection logs via `pino-pretty`).
   - Test Suite: 22 Vitest unit tests passing cleanly; 0 TypeScript compilation errors (`tsc --noEmit`).
 - **Next Phase**: Backend Phase 5 (Production Deployment & Railway Postgres Connection Verification).
 - **Explicitly Deferred (V2 Expansion - Do Not Build in V1)**:
@@ -57,6 +58,7 @@ The following decisions were explicitly agreed upon and MUST NOT be re-litigated
 7. **Test Environment Fallbacks**: `src/config/env.ts` provides fallback database URLs and secrets when `NODE_ENV === 'test'` so unit tests execute headlessly without requiring a live database.
 8. **PostgreSQL SSL Connection Normalization**: `src/db/index.ts` automatically converts `sslmode=require` to `sslmode=verify-full` in PostgreSQL connection strings to eliminate driver security deprecation warnings.
 9. **Socket Event Naming**: All WebSocket event names strictly follow the lowercase `noun:verb` convention (e.g., `game:card:play`, `round:class:select`, `game:stateSnapshot`).
+10. **Structured Development Logging & Error Visibility**: Request logging (`src/middleware/requestLogger.ts`) logs method, URL, status code, and duration for all HTTP requests. Operational errors (400 Zod validation failures, 4xx AppErrors) and internal errors (500) log contextual metadata (method, URL, status code, error fields, stack trace) via `pino-pretty` in development mode. WebSocket connection/disconnection events log user ID, socket ID, and disconnect reasons.
 
 ---
 

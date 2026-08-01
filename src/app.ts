@@ -2,6 +2,7 @@ import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
 import { env } from './config/env'
+import { requestLogger } from './middleware/requestLogger'
 import { globalErrorHandler } from './middleware/errorHandler'
 import { apiLimiter } from './middleware/rateLimiter'
 import { authRoutes } from './routes/auth'
@@ -18,6 +19,7 @@ app.use(cors({
   methods: ['GET', 'POST', 'PATCH', 'DELETE'],
 }))
 app.use(express.json())
+app.use(requestLogger)
 app.use(apiLimiter)
 
 app.get('/health', (_req, res) => {
