@@ -9,6 +9,7 @@ import { authRoutes } from './routes/auth'
 import { roomRoutes } from './routes/rooms'
 import { gameRoutes } from './routes/game'
 import { profileRoutes } from './routes/profile'
+import { AppError } from './utils/appError'
 
 export const app = express()
 
@@ -26,9 +27,15 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', uptime: process.uptime() })
 })
 
-app.use('/v1/auth', authRoutes)
-app.use('/v1/rooms', roomRoutes)
-app.use('/v1/games', gameRoutes)
-app.use('/v1/profile', profileRoutes)
+// Support both /v1/* and /* route paths for compatibility
+app.use(['/v1/auth', '/auth'], authRoutes)
+app.use(['/v1/rooms', '/rooms'], roomRoutes)
+app.use(['/v1/games', '/games'], gameRoutes)
+app.use(['/v1/profile', '/profile'], profileRoutes)
+
+// 404 Catch-All Middleware
+app.use((req, _res, next) => {
+  next(new AppError('NOT_FOUND', `Route ${req.method} ${req.originalUrl} not found`, 404))
+})
 
 app.use(globalErrorHandler)

@@ -54,7 +54,7 @@ function makePlayer(
     abilityUsed: false,
     activeShield: false,
     comboBoostActive: false,
-    cardValueSum: hand.reduce((sum, c) => sum + (c.number === 20 ? 20 : c.number), 0),
+    cardValueSum: calculateCardValueSum(hand),
     cumulativeScore: 0,
     ...overrides,
   }
@@ -1279,7 +1279,7 @@ describe('12. Complete Multi-Round Classic Game Simulation', () => {
         activeShield: false,
         comboBoostActive: false,
         cardCount: drawn.drawn.length,
-        cardValueSum: drawn.drawn.reduce((sum, c) => sum + (c.number === 20 ? 20 : c.number), 0),
+        cardValueSum: calculateCardValueSum(drawn.drawn),
       }
     })
 

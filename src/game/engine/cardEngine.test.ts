@@ -79,13 +79,16 @@ describe('cardEngine & deck system', () => {
     expect(validateCardPlay(hand[2], activeCard, null, hand, [noWildsRule, aceFreezeRule]).valid).toBe(true)
   })
 
-  it('calculates sum of card values in hand', () => {
+  it('calculates sum of card values in hand and normalizes cards >= 20 to 20', () => {
     const hand: Card[] = [
       { id: 'c1', number: 3, suit: 'Circle', type: 'pick_3' },
       { id: 'c2', number: 14, suit: 'Star', type: 'general_market' },
       { id: 'c3', number: 20, suit: 'Wild', type: 'whot' },
+      { id: 'c4', number: 50, suit: 'Wild', type: 'power_mirror' },
+      { id: 'c5', number: 51, suit: 'Wild', type: 'power_chaos_swap' },
     ]
 
-    expect(calculateCardValueSum(hand)).toBe(3 + 14 + 20) // 37
+    // 3 + 14 + 20 + 20 + 20 = 77
+    expect(calculateCardValueSum(hand)).toBe(3 + 14 + 20 + 20 + 20)
   })
 })

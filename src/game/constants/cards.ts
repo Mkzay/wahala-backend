@@ -6,9 +6,9 @@ export type CardNumber = typeof CARD_NUMBERS[number] | 20 | 50 | 51 | 52 | 53
 
 export type ActionCardType =
   | 'normal'
-  | 'hold_on'          // Number 1 - Skip next player
+  | 'hold_on'          // Number 1 - Same player plays again
   | 'pick_2'           // Number 2 - Next player draws 2
-  | 'pick_3'           // Number 3 - Next player draws 3
+  | 'pick_3'           // Number 5 - Next player draws 3
   | 'suspension'       // Number 8 - Skip next player
   | 'general_market'   // Number 14 - All other players draw 1
   | 'whot'             // Number 20 - Wild card, declare new active shape
@@ -20,7 +20,7 @@ export type ActionCardType =
 export const ACTION_CARD_NUMBERS: Record<number, ActionCardType> = {
   1: 'hold_on',
   2: 'pick_2',
-  3: 'pick_3',
+  5: 'pick_3',
   8: 'suspension',
   14: 'general_market',
   20: 'whot',

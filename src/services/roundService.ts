@@ -12,6 +12,10 @@ import { calculateRoundReward, applyXPAndCoinsToUser } from './xpService'
 import type { GameState, GamePlayer } from '../types/game'
 import type { Suit } from '../game/constants/cards'
 
+export function calculateCardValueSum(cards: Card[]): number {
+  return cards.reduce((sum, card) => sum + (card.number >= 20 ? 20 : card.number), 0)
+}
+
 export async function startNewRound(gameId: string): Promise<GameState | null> {
   const state = getGameState(gameId)
   if (!state) return null
@@ -50,8 +54,12 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
       abilityUsed: false,
       activeShield: false,
       comboBoostActive: false,
+      holdGroundActive: false,
+      strikerDoubleDown: false,
+      relentlessActive: false,
+      mastermindComboBoost: false,
       cardCount: drawn.length,
-      cardValueSum: drawn.reduce((sum, c) => sum + (c.number === 20 ? 20 : c.number), 0),
+      cardValueSum: calculateCardValueSum(drawn),
     }
   })
 
@@ -60,11 +68,12 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
   let declaredSuit: Suit | null = null
 
   if (remainingDeck.length > 0) {
-    const { drawn, remaining } = drawCards(remainingDeck, 1)
-    activeCard = drawn[0]
-    remainingDeck = remaining
-    if (activeCard.type === 'whot') {
-      declaredSuit = 'Circle' // Default declared suit if Whot is top card
+    const openingHand = newPlayerHands[activePlayers[0].userId] ?? []
+    const openingIndex = remainingDeck.findIndex((candidate) => openingHand.some((card) => card.suit === candidate.suit || card.number === candidate.number || candidate.type === 'whot'))
+    const [openingCard] = remainingDeck.splice(openingIndex >= 0 ? openingIndex : 0, 1)
+    activeCard = openingCard
+    if (activeCard.type === 'whot' || activeCard.suit === 'Wild') {
+      declaredSuit = 'Circle' // Default declared suit if Whot or Power card is top card
     }
   }
 
@@ -72,6 +81,8 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
     round: nextRoundNumber,
     phase: 'classSelection',
     turnPhase: 'turnStart',
+    currentTurnPlayerId: activePlayers[0]?.userId ?? null,
+    turnOrder: activePlayers.map((p) => p.userId),
     activeRules: remainingRules,
     players: resetPlayers,
     playerHands: newPlayerHands,
@@ -82,6 +93,8 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
     comboChainLength: 0,
     lastPlayedCard: null,
     reactionWindow: null,
+    pendingPenalty: 0,
+    pendingPenaltyType: null,
   })
 
   return updatedState ?? null

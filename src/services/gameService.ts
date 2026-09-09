@@ -6,6 +6,7 @@ import { gamePlayers } from '../db/schema/gamePlayers'
 import { users } from '../db/schema/users'
 import { eq } from 'drizzle-orm'
 import { AppError } from '../utils/appError'
+import { logger } from '../config/logger'
 import { eventBus } from './eventBus'
 import {
   getGameState,
@@ -16,8 +17,8 @@ import {
   sanitizeGameStateForUser,
 } from '../game/state/gameState'
 import { buildScaledDeck, drawCards, Card } from '../utils/deck'
-import { validateCardPlay } from '../game/engine/cardEngine'
-import { validateAbilityUse } from '../game/engine/abilityEngine'
+import { validateCardPlay, calculateCardValueSum } from '../game/engine/cardEngine'
+import { validateAbilityUse, getAbility } from '../game/engine/abilityEngine'
 import { canActivateRule, addRuleToActive } from '../game/engine/ruleEngine'
 import { RULE_POOL } from '../game/constants/rules'
 import { startNewRound, resolveRoundEnd } from './roundService'
@@ -26,6 +27,7 @@ import { startTurnTimer, cancelTurnTimer, startReactionTimer, cancelReactionTime
 import type { GameState, GamePlayer, ReactionWindow } from '../types/game'
 import type { Suit } from '../game/constants/cards'
 import type { ClassName } from '../game/constants/classes'
+import { canTakeCardAction, getNextActivePlayerId, getTurnAfterAction } from '../game/engine/turnEngine'
 
 export async function initializeGame(roomId: string, hostUserId: string): Promise<GameState> {
   const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId)).limit(1)
@@ -84,7 +86,11 @@ export async function initializeGame(roomId: string, hostUserId: string): Promis
       abilityUsed: false,
       activeShield: false,
       comboBoostActive: false,
-      cardValueSum: drawn.reduce((sum, c) => sum + (c.number === 20 ? 20 : c.number), 0),
+      holdGroundActive: false,
+      strikerDoubleDown: false,
+      relentlessActive: false,
+      mastermindComboBoost: false,
+      cardValueSum: calculateCardValueSum(drawn),
       cumulativeScore: 0,
     })
 
@@ -100,10 +106,11 @@ export async function initializeGame(roomId: string, hostUserId: string): Promis
   let activeCard: Card | null = null
   let declaredSuit: Suit | null = null
   if (remainingDeck.length > 0) {
-    const { drawn, remaining } = drawCards(remainingDeck, 1)
-    activeCard = drawn[0]
-    remainingDeck = remaining
-    if (activeCard.type === 'whot') {
+    const openingHand = playerHands[turnOrder[0]] ?? []
+    const openingIndex = remainingDeck.findIndex((candidate) => openingHand.some((card) => card.suit === candidate.suit || card.number === candidate.number || candidate.type === 'whot'))
+    const [openingCard] = remainingDeck.splice(openingIndex >= 0 ? openingIndex : 0, 1)
+    activeCard = openingCard
+    if (activeCard.type === 'whot' || activeCard.suit === 'Wild') {
       declaredSuit = 'Circle'
     }
   }
@@ -130,6 +137,8 @@ export async function initializeGame(roomId: string, hostUserId: string): Promis
     lastChaoticRound: 0,
     timerSeconds: room.timerEnabled ? 20 : null,
     reactionWindow: null,
+    pendingPenalty: 0,
+    pendingPenaltyType: null,
     comboChainLength: 0,
     lastPlayedCard: null,
     winnerId: null,
@@ -137,6 +146,8 @@ export async function initializeGame(roomId: string, hostUserId: string): Promis
 
   const { createGameState } = await import('../game/state/gameState')
   createGameState(initialGameState)
+
+  eventBus.emit('game:started', { gameId: dbGame.id, roomId })
 
   return initialGameState
 }
@@ -175,7 +186,10 @@ export async function handleClassSelection(gameId: string, userId: string, class
   const allSelected = activePlayers.every((p) => p.class !== null)
 
   if (allSelected) {
-    updateGameState(gameId, { phase: 'shop' })
+    const readyState = updateGameState(gameId, { phase: 'roundActive', turnPhase: 'turnStart' })
+    if (readyState?.timerSeconds) {
+      startTurnTimer(gameId, readyState.currentTurnPlayerId!, handleTurnTimeout, readyState.timerSeconds * 1000)
+    }
     eventBus.emit('round:class:selected', { gameId, userId, className })
   }
 
@@ -205,7 +219,7 @@ export async function handleCardPlay(
   const state = getGameState(gameId)
   if (!state) throw new AppError('GAME_NOT_FOUND', 'Game not found.', 404)
 
-  if (state.phase !== 'roundActive') {
+  if (state.phase !== 'roundActive' && state.phase !== 'shop') {
     throw new AppError('VALIDATION_ERROR', 'Cannot play a card right now.', 422)
   }
 
@@ -213,11 +227,18 @@ export async function handleCardPlay(
     throw new AppError('NOT_YOUR_TURN', 'It is not your turn.', 422)
   }
 
+  const actionWindow = canTakeCardAction(state)
+  if (!actionWindow.valid) throw new AppError('ACTION_BLOCKED', actionWindow.reason ?? 'Cannot act right now.', 422)
+
   const hand = getPlayerHand(gameId, userId)
   const cardToPlay = hand.find((c) => c.id === cardId)
 
   if (!cardToPlay) {
     throw new AppError('VALIDATION_ERROR', 'Card not in hand.', 400)
+  }
+
+  if ((state.pendingPenalty ?? 0) > 0 && cardToPlay.type !== state.pendingPenaltyType) {
+    throw new AppError('INVALID_CARD_PLAY', `Defend with another ${state.pendingPenaltyType === 'pick_2' ? '2' : '5'} or draw ${state.pendingPenalty}.`, 422)
   }
 
   // Validate card play matching and active rule constraints
@@ -232,7 +253,7 @@ export async function handleCardPlay(
 
   // Update active card & discard pile
   const nextDiscard = [...state.discardPile, cardToPlay]
-  const nextDeclaredSuit = cardToPlay.type === 'whot' ? (declaredSuit ?? 'Circle') : null
+  const nextDeclaredSuit = cardToPlay.type === 'whot' || cardToPlay.suit === 'Wild' ? (declaredSuit ?? 'Circle') : null
 
   updateGameState(gameId, {
     discardPile: nextDiscard,
@@ -260,13 +281,14 @@ export async function handleCardPlay(
   let pendingPenalty = 0
 
   if (cardToPlay.type === 'pick_2' || cardToPlay.type === 'pick_3') {
-    const isDoubleDown = state.players.find((p) => p.userId === userId)?.class === 'striker'
+    const player = state.players.find((p) => p.userId === userId)
+    const isDoubleDown = (player?.class === 'striker' && player.strikerDoubleDown) ?? false
     const isDoubleMarket = state.activeRules.some((r) => r.ruleId === 'double_market')
-    const hasComboBoost = state.players.find((p) => p.userId === userId)?.comboBoostActive ?? false
+    const hasComboBoost = (player?.class === 'mastermind' && player.mastermindComboBoost) ?? false
 
     pendingPenalty = calculateStackedPenalty(
       cardToPlay.type,
-      0,
+      state.pendingPenalty ?? 0,
       isDoubleDown,
       isDoubleMarket,
       hasComboBoost,
@@ -278,6 +300,11 @@ export async function handleCardPlay(
   const canReact = pendingPenalty > 0 && targetPlayer && (targetPlayer.class === 'joker' && !targetPlayer.abilityUsed || targetPlayer.activeShield)
 
   if (canReact) {
+    updatePlayer(gameId, userId, {
+      strikerDoubleDown: false,
+      mastermindComboBoost: false,
+      relentlessActive: false,
+    })
     cancelTurnTimer(gameId)
     const reactionWindow: ReactionWindow = {
       targetUserId: nextPlayerId,
@@ -305,22 +332,74 @@ export async function handleCardPlay(
     }
   }
 
+  // A matching 2/5 defends the accumulated penalty and passes it onward.
+  if (pendingPenalty > 0) {
+    const targetHand = getPlayerHand(gameId, nextPlayerId)
+    const canStack = targetHand.some((card) => card.type === cardToPlay.type)
+    if (canStack) {
+      updatePlayer(gameId, userId, {
+        strikerDoubleDown: false,
+        mastermindComboBoost: false,
+        relentlessActive: false,
+      })
+      updateGameState(gameId, { pendingPenalty, pendingPenaltyType: cardToPlay.type as 'pick_2' | 'pick_3', currentTurnPlayerId: nextPlayerId, turnPhase: 'turnStart' })
+      if (state.timerSeconds) startTurnTimer(gameId, nextPlayerId, handleTurnTimeout, state.timerSeconds * 1000)
+      return { timestamp: new Date().toISOString(), playedBy: userId, card: cardToPlay, activeCard: cardToPlay, nextPlayerId, pendingPenalty, timerSeconds: state.timerSeconds ?? 20 }
+    }
+  }
+
+  const isRelentless = state.players.find((p) => p.userId === userId)?.relentlessActive ?? false
+
   // Apply card effect immediately if no reaction window
   if (pendingPenalty > 0) {
     executeDrawPenalty(gameId, nextPlayerId, pendingPenalty)
-    // Next player is skipped after drawing penalty
-    nextPlayerId = getNextPlayerId(state, nextPlayerId)
-  } else if (cardToPlay.type === 'hold_on' || cardToPlay.type === 'suspension') {
-    // Skip next player
+    updateGameState(gameId, { pendingPenalty: 0, pendingPenaltyType: null })
+    // Next player is skipped after drawing penalty, unless relentless is active
+    if (isRelentless) {
+      nextPlayerId = userId
+    } else {
+      nextPlayerId = getNextPlayerId(state, nextPlayerId)
+    }
+  } else if (cardToPlay.type === 'hold_on' || cardToPlay.type === 'power_time_freeze') {
+    nextPlayerId = userId
+  } else if (cardToPlay.type === 'suspension') {
     nextPlayerId = getNextPlayerId(state, nextPlayerId)
   } else if (cardToPlay.type === 'general_market') {
-    // All other active players draw 1 card
+    // All other active players draw 1 card from the market
     for (const p of state.players) {
       if (p.userId !== userId && p.status === 'active') {
         executeDrawPenalty(gameId, p.userId, 1)
       }
     }
+    // In Naija Whot (and especially 2-player games), playing General Market allows the player to play again
+    nextPlayerId = userId
+  } else if (cardToPlay.type === 'power_chaos_swap') {
+    const validTarget = targetUserId && targetUserId !== userId
+      ? state.players.find((p) => p.userId === targetUserId && p.status === 'active')
+      : null
+    const swapTarget = validTarget ?? state.players.find((p) => p.userId === nextPlayerId && p.status === 'active')
+    const swapTargetId = swapTarget?.userId ?? nextPlayerId
+    const userHand = getPlayerHand(gameId, userId)
+    const targetHand = getPlayerHand(gameId, swapTargetId)
+    updatePlayerHand(gameId, userId, targetHand)
+    updatePlayerHand(gameId, swapTargetId, userHand)
+  } else if (cardToPlay.type === 'power_mirror') {
+    updatePlayer(gameId, userId, { activeShield: true })
+  } else if (cardToPlay.type === 'power_target_lock') {
+    const validTarget = targetUserId
+      ? state.players.find((p) => p.userId === targetUserId && p.status === 'active')
+      : null
+    if (validTarget) {
+      nextPlayerId = validTarget.userId
+    }
   }
+
+  // Reset single-use combat ability flags
+  updatePlayer(gameId, userId, {
+    strikerDoubleDown: false,
+    mastermindComboBoost: false,
+    relentlessActive: false,
+  })
 
   // Advance Turn
   updateGameState(gameId, { currentTurnPlayerId: nextPlayerId, turnPhase: 'turnStart' })
@@ -344,7 +423,10 @@ export async function handleCardPlay(
   return payload
 }
 
-export async function handleCardDraw(gameId: string, userId: string): Promise<Card> {
+export async function handleCardDraw(
+  gameId: string,
+  userId: string,
+): Promise<Card | { type: 'round_ended'; gameEnded: boolean }> {
   const state = getGameState(gameId)
   if (!state) throw new AppError('GAME_NOT_FOUND', 'Game not found.', 404)
 
@@ -352,40 +434,46 @@ export async function handleCardDraw(gameId: string, userId: string): Promise<Ca
     throw new AppError('NOT_YOUR_TURN', 'It is not your turn.', 422)
   }
 
+  const actionWindow = canTakeCardAction(state)
+  if (!actionWindow.valid) throw new AppError('ACTION_BLOCKED', actionWindow.reason ?? 'Cannot draw right now.', 422)
+
   // Check market exhaustion
   if (state.market.length === 0) {
     cancelTurnTimer(gameId)
-    await resolveRoundEnd(gameId, null)
-    throw new AppError('VALIDATION_ERROR', 'Market is exhausted. Round is ending.', 422)
+    const { gameEnded } = await resolveRoundEnd(gameId, null)
+    return { type: 'round_ended', gameEnded }
   }
 
-  const { drawn, remaining } = drawCards(state.market, 1)
+  let drawCount = state.pendingPenalty && state.pendingPenalty > 0 ? state.pendingPenalty : 1
+  const drawingPlayer = state.players.find((p) => p.userId === userId)
+  if (state.pendingPenalty && state.pendingPenalty > 0 && drawingPlayer?.class === 'wall' && drawingPlayer.holdGroundActive) {
+    drawCount = Math.ceil(drawCount / 2)
+  }
+  const { drawn, remaining } = drawCards(state.market, drawCount)
   const drawnCard = drawn[0]
 
   const currentHand = getPlayerHand(gameId, userId)
-  const nextHand = [...currentHand, drawnCard]
+  const nextHand = [...currentHand, ...drawn]
   updatePlayerHand(gameId, userId, nextHand)
 
-  updateGameState(gameId, { market: remaining })
+  updateGameState(gameId, { market: remaining, pendingPenalty: 0, pendingPenaltyType: null })
 
   if (remaining.length < 10) {
     eventBus.emit('game:market:low' as any, { count: remaining.length })
   }
 
-  // Check if drawn card is immediately playable
-  const validation = validateCardPlay(drawnCard, state.activeCard, state.declaredSuit, nextHand, state.activeRules)
+  // Drawing is a complete turn. The player may inspect the card and play it
+  // on a later turn, but never gets a second action immediately after drawing.
+  const nextTurn = getTurnAfterAction(state, userId)
+  const nextPlayerId = nextTurn.currentTurnPlayerId
+  updateGameState(gameId, nextTurn)
 
-  if (!validation.valid) {
-    // Cannot play drawn card: auto-pass turn to next player
-    const nextPlayerId = getNextPlayerId(state, userId)
-    updateGameState(gameId, { currentTurnPlayerId: nextPlayerId })
-
-    if (state.timerSeconds) {
-      startTurnTimer(gameId, nextPlayerId, handleTurnTimeout, state.timerSeconds * 1000)
-    }
-
-    eventBus.emit('game:turn:changed', { gameId, currentTurnPlayerId: nextPlayerId })
+  if (state.timerSeconds) {
+    startTurnTimer(gameId, nextPlayerId, handleTurnTimeout, state.timerSeconds * 1000)
   }
+
+  eventBus.emit('game:card:drawn', { gameId, userId, card: drawnCard })
+  eventBus.emit('game:turn:changed', { gameId, currentTurnPlayerId: nextPlayerId })
 
   return drawnCard
 }
@@ -407,13 +495,73 @@ export async function handleAbilityUse(
     throw new AppError('ABILITY_ALREADY_USED', validation.reason ?? 'Cannot use ability.', 422)
   }
 
-  updatePlayer(gameId, userId, { abilityUsed: true })
+  const ability = getAbility(abilityId)
+  if (!ability) {
+    throw new AppError('VALIDATION_ERROR', 'Ability not found.', 400)
+  }
+
+  switch (ability.id) {
+    case 'block':
+      updatePlayer(gameId, userId, { activeShield: true, abilityUsed: true })
+      break
+    case 'hold_ground':
+      updatePlayer(gameId, userId, { holdGroundActive: true, abilityUsed: true })
+      break
+    case 'double_down':
+      updatePlayer(gameId, userId, { strikerDoubleDown: true, abilityUsed: true })
+      break
+    case 'relentless':
+      updatePlayer(gameId, userId, { relentlessActive: true, abilityUsed: true })
+      break
+    case 'perfect_setup': {
+      const hand = getPlayerHand(gameId, userId)
+      const [marketCard, ...remainingMarket] = state.market
+      if (marketCard && hand.length > 0) {
+        const cardIndex = targetUserId ? hand.findIndex((c) => c.id === targetUserId) : -1
+        const replaceIndex = cardIndex >= 0 ? cardIndex : 0
+        const cardToMarket = hand[replaceIndex]
+        const nextHand = [...hand]
+        nextHand[replaceIndex] = marketCard
+        updatePlayerHand(gameId, userId, nextHand)
+        updateGameState(gameId, { market: [...remainingMarket, cardToMarket] })
+      }
+      updatePlayer(gameId, userId, { abilityUsed: true })
+      break
+    }
+    case 'combo_boost':
+      updatePlayer(gameId, userId, { mastermindComboBoost: true, abilityUsed: true })
+      break
+    case 'mirror_play':
+      updatePlayer(gameId, userId, { activeShield: true, abilityUsed: true })
+      break
+    case 'rule_twist': {
+      const newSuit = (targetUserId && ['Circle', 'Cross', 'Triangle', 'Square', 'Star'].includes(targetUserId)
+        ? targetUserId
+        : 'Circle') as Suit
+      updateGameState(gameId, { declaredSuit: newSuit })
+      updatePlayer(gameId, userId, { abilityUsed: true })
+      break
+    }
+    default:
+      updatePlayer(gameId, userId, { abilityUsed: true })
+      break
+  }
 
   eventBus.emit('game:ability:activated' as any, {
     gameId,
     playerId: userId,
     abilityId,
   })
+
+  // Broadcast updated state snapshot over WebSocket if initialized
+  try {
+    const io = (await import('../config/socket')).getIO()
+    if (io) {
+      await broadcastSanitizedStateToRoom(io, gameId)
+    }
+  } catch {
+    // Socket.io may not be initialized in headless test environments
+  }
 }
 
 export async function handleReactionResponse(
@@ -427,19 +575,36 @@ export async function handleReactionResponse(
     throw new AppError('VALIDATION_ERROR', 'No active reaction window.', 422)
   }
 
-  cancelReactionTimer(gameId)
   const window = state.reactionWindow
+  if (userId !== window.targetUserId) {
+    throw new AppError('FORBIDDEN', 'Not your reaction window.', 403)
+  }
 
-  if (action === 'reflect') {
-    const reflectTarget = targetUserId ?? window.attackerUserId
+  cancelReactionTimer(gameId)
+
+  const targetPlayer = state.players.find((p) => p.userId === userId)
+  const isJoker = targetPlayer?.class === 'joker'
+  const canReflect = isJoker && !targetPlayer?.abilityUsed
+  const effectiveAction = canReflect ? action : 'absorb'
+
+  if (effectiveAction === 'reflect') {
+    const validReflectTarget = targetUserId && targetUserId !== userId
+      ? state.players.find((p) => p.userId === targetUserId && p.status === 'active')
+      : null
+    const reflectTarget = validReflectTarget ? validReflectTarget.userId : window.attackerUserId
     // Joker Mirror Play reflects penalty to target
     executeDrawPenalty(gameId, reflectTarget, window.penaltyAmount)
     updatePlayer(gameId, userId, { abilityUsed: true })
   } else {
-    // Absorb: target draws penalty
-    executeDrawPenalty(gameId, userId, window.penaltyAmount)
+    // Absorb: target absorbs penalty (shield blocks, or draws cards)
+    if (targetPlayer?.activeShield) {
+      updatePlayer(gameId, userId, { activeShield: false })
+    } else {
+      executeDrawPenalty(gameId, userId, window.penaltyAmount)
+    }
   }
 
+  updateGameState(gameId, { pendingPenalty: 0, pendingPenaltyType: null })
   const nextPlayerId = getNextPlayerId(state, userId)
   updateGameState(gameId, {
     turnPhase: 'turnStart',
@@ -479,9 +644,6 @@ export async function handleRuleProposal(gameId: string, userId: string, ruleId:
 
   eventBus.emit('game:rule:activated', { gameId, rule: ruleDef.name })
 
-  // Start next round after rule proposal
-  await startNewRound(gameId)
-
   return getGameState(gameId)!
 }
 
@@ -493,7 +655,7 @@ function executeDrawPenalty(gameId: string, userId: string, count: number): void
   let actualCount = count
 
   // Wall Hold Ground ability: reduce draw penalty by half rounded up
-  if (targetPlayer?.class === 'wall') {
+  if (targetPlayer?.class === 'wall' && targetPlayer.holdGroundActive) {
     actualCount = Math.ceil(count / 2)
   }
 
@@ -510,30 +672,15 @@ function executeDrawPenalty(gameId: string, userId: string, count: number): void
 }
 
 function getNextPlayerId(state: GameState, currentUserId: string): string {
-  const activeOrder = state.turnOrder.filter((id) => {
-    const p = state.players.find((player) => player.userId === id)
-    return p && p.status === 'active'
-  })
-
-  if (activeOrder.length === 0) return currentUserId
-
-  const currentIndex = activeOrder.indexOf(currentUserId)
-  let nextIndex = 0
-
-  if (state.isClockwise) {
-    nextIndex = (currentIndex + 1) % activeOrder.length
-  } else {
-    nextIndex = (currentIndex - 1 + activeOrder.length) % activeOrder.length
-  }
-
-  return activeOrder[nextIndex]
+  return getNextActivePlayerId(state, currentUserId)
 }
 
-function handleTurnTimeout(gameId: string, playerId: string): void {
+export async function handleTurnTimeout(gameId: string, playerId: string): Promise<void> {
   try {
-    handleCardDraw(gameId, playerId)
-  } catch (err) {
-    // If draw fails due to market exhaustion, error is handled inside roundService
+    const result = await handleCardDraw(gameId, playerId)
+    logger.info({ gameId, playerId, autoDraw: true }, 'Turn timer expired: card automatically drawn from market for player')
+  } catch (err: any) {
+    logger.warn({ err: err?.message, gameId, playerId }, 'Auto-draw on turn timeout failed')
   }
 }
 

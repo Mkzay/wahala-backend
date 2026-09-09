@@ -37,6 +37,10 @@ export interface GamePlayer {
   abilityUsed: boolean
   activeShield: boolean
   comboBoostActive: boolean
+  holdGroundActive?: boolean
+  strikerDoubleDown?: boolean
+  relentlessActive?: boolean
+  mastermindComboBoost?: boolean
   cardValueSum: number
   cumulativeScore: number
 }
@@ -63,6 +67,8 @@ export interface GameState {
   lastChaoticRound: number
   timerSeconds: number | null
   reactionWindow: ReactionWindow | null
+  pendingPenalty?: number
+  pendingPenaltyType?: 'pick_2' | 'pick_3' | null
   comboChainLength: number
   lastPlayedCard: Card | null
   winnerId: string | null

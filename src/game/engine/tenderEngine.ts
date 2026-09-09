@@ -39,22 +39,29 @@ export function resolveRoundTender(
   // Sort players by cardValueSum ascending (lowest score = best)
   const sorted = [...activePlayers].sort((a, b) => a.cardValueSum - b.cardValueSum)
 
-  // Determine round winner
+  // Determine round winner & tender loser
   let winnerId = checkUpPlayerId
-  if (!winnerId) {
-    // If market exhausted, lowest card score wins
-    winnerId = sorted[0].userId
-  }
-
-  // Determine tender loser
   let loserId: string | null = null
-  if (activePlayers.length > 1) {
-    if (isFullChaosActive) {
-      // Inverted: lowest card score loses
-      loserId = sorted[0].userId
-    } else {
-      // Standard: highest card score loses
-      loserId = sorted[sorted.length - 1].userId
+
+  if (isFullChaosActive) {
+    if (!winnerId) {
+      // Under Full Chaos when market exhausted, highest card score wins
+      winnerId = sorted[sorted.length - 1].userId
+    }
+    if (activePlayers.length > 1) {
+      // Loser is lowest non-winner
+      const nonWinners = sorted.filter((p) => p.userId !== winnerId)
+      loserId = nonWinners[0]?.userId ?? null
+    }
+  } else {
+    if (!winnerId) {
+      // Standard: lowest card score wins
+      winnerId = sorted[0].userId
+    }
+    if (activePlayers.length > 1) {
+      // Standard: highest card score non-winner loses
+      const nonWinners = sorted.filter((p) => p.userId !== winnerId)
+      loserId = nonWinners[nonWinners.length - 1]?.userId ?? null
     }
   }
 

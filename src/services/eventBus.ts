@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 
 type EventMap = {
+  'game:started': { gameId: string; roomId: string }
   'game:card:played': { gameId: string; payload: unknown }
   'game:card:drawn': { gameId: string; userId: string; card: unknown }
   'game:turn:changed': { gameId: string; currentTurnPlayerId: string }

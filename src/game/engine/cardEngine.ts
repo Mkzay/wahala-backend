@@ -63,5 +63,5 @@ export function validateCardPlay(
 }
 
 export function calculateCardValueSum(cards: Card[]): number {
-  return cards.reduce((sum, card) => sum + (card.number === 20 ? 20 : card.number), 0)
+  return cards.reduce((sum, card) => sum + (card.number >= 20 ? 20 : card.number), 0)
 }

@@ -2,10 +2,12 @@ import { db } from '../db/index'
 import { rooms } from '../db/schema/rooms'
 import { roomPlayers } from '../db/schema/roomPlayers'
 import { users } from '../db/schema/users'
-import { eq, and, like, ne, sql } from 'drizzle-orm'
+import { eq, and, like, sql } from 'drizzle-orm'
 import { AppError } from '../utils/appError'
 import type { Room, CreateRoomInput, UpdateRoomInput, RoomFilterParams, RoomReadyState } from '../types/room'
 import type { GameState } from '../types/game'
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -114,6 +116,10 @@ export async function getRooms(params: RoomFilterParams): Promise<Room[]> {
 }
 
 export async function getRoom(roomId: string): Promise<Room> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
+  }
+
   const [result] = await db
     .select({
       id: rooms.id,
@@ -157,6 +163,10 @@ export async function getRoom(roomId: string): Promise<Room> {
 }
 
 export async function updateRoom(roomId: string, hostId: string, data: UpdateRoomInput): Promise<Room> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
+  }
+
   const [room] = await db
     .select()
     .from(rooms)
@@ -194,6 +204,10 @@ export async function updateRoom(roomId: string, hostId: string, data: UpdateRoo
 }
 
 export async function disbandRoom(roomId: string, hostId: string): Promise<void> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
+  }
+
   const [room] = await db
     .select()
     .from(rooms)
@@ -215,6 +229,10 @@ export async function disbandRoom(roomId: string, hostId: string): Promise<void>
 }
 
 export async function joinRoom(roomId: string, userId: string): Promise<void> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
+  }
+
   const [room] = await db
     .select()
     .from(rooms)
@@ -252,6 +270,10 @@ export async function joinRoom(roomId: string, userId: string): Promise<void> {
 }
 
 export async function leaveRoom(roomId: string, userId: string): Promise<void> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
+  }
+
   const [room] = await db
     .select()
     .from(rooms)
@@ -278,6 +300,10 @@ export async function leaveRoom(roomId: string, userId: string): Promise<void> {
 }
 
 export async function kickPlayer(roomId: string, hostId: string, targetId: string): Promise<void> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
+  }
+
   const [room] = await db
     .select()
     .from(rooms)
@@ -301,6 +327,7 @@ export async function kickPlayer(roomId: string, hostId: string, targetId: strin
 }
 
 async function getRoomPlayers(roomId: string) {
+  if (!UUID_REGEX.test(roomId)) return []
   return db
     .select({
       userId: roomPlayers.userId,
@@ -314,6 +341,10 @@ async function getRoomPlayers(roomId: string) {
 }
 
 export async function setReady(roomId: string, userId: string): Promise<RoomReadyState> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'Room not found.', 404)
+  }
+
   const [room] = await db
     .select({ hostId: rooms.hostId })
     .from(rooms)
@@ -371,6 +402,10 @@ export async function setReady(roomId: string, userId: string): Promise<RoomRead
 }
 
 export async function getReadyState(roomId: string): Promise<RoomReadyState> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'Room not found.', 404)
+  }
+
   const players = await getRoomPlayers(roomId)
 
   return {
@@ -402,6 +437,10 @@ export async function joinRoomByCode(code: string, userId: string): Promise<Room
 }
 
 export async function startGame(roomId: string, hostId: string): Promise<GameState> {
+  if (!UUID_REGEX.test(roomId)) {
+    throw new AppError('ROOM_NOT_FOUND', 'Room not found.', 404)
+  }
+
   const { initializeGame } = await import('./gameService')
   return initializeGame(roomId, hostId)
 }

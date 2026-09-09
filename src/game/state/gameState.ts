@@ -38,6 +38,10 @@ export function getPlayerHand(gameId: string, userId: string): Card[] {
   return state.playerHands[userId] ?? []
 }
 
+export function calculateCardValueSum(cards: Card[]): number {
+  return cards.reduce((sum, card) => sum + (card.number >= 20 ? 20 : card.number), 0)
+}
+
 export function updatePlayerHand(gameId: string, userId: string, hand: Card[]): void {
   const state = games.get(gameId)
   if (!state) return
@@ -48,7 +52,7 @@ export function updatePlayerHand(gameId: string, userId: string, hand: Card[]): 
       return {
         ...p,
         cardCount: hand.length,
-        cardValueSum: hand.reduce((sum, c) => sum + (c.number === 20 ? 20 : c.number), 0),
+        cardValueSum: calculateCardValueSum(hand),
       }
     }
     return p

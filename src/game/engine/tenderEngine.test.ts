@@ -76,7 +76,27 @@ describe('tenderEngine', () => {
 
     const res = resolveRoundTender(players, null, 'classic', [fullChaosRule])
 
-    // Lowest card value sum among remaining active is u1 (5) or u3 (0) -> u3 is winner, u3 has lowest so u3 is tender loser under Full Chaos
+    // Inverted under Full Chaos (market exhausted):
+    // Winner has highest points (u2 with 18), loser is lowest non-winner (u3 with 0)
+    expect(res.winnerId).toBe('u2')
     expect(res.loserId).toBe('u3')
+    expect(res.winnerId).not.toBe(res.loserId)
+  })
+
+  it('ensures distinct winner and loser in Full Chaos with check-up', () => {
+    const fullChaosRule: ActiveRuleState = {
+      ruleId: 'full_chaos',
+      name: 'Full Chaos',
+      description: '',
+      tier: 'chaotic',
+      activatedRound: 5,
+      expiresRound: 6,
+    }
+
+    const res = resolveRoundTender(players, 'u3', 'classic', [fullChaosRule])
+
+    expect(res.winnerId).toBe('u3') // Check-up winner
+    expect(res.loserId).toBe('u1') // Lowest non-winner (u1 with 5)
+    expect(res.winnerId).not.toBe(res.loserId)
   })
 })

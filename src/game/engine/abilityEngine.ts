@@ -71,8 +71,33 @@ export const ABILITIES: Record<string, Ability> = {
   },
 }
 
+export const ALIASES: Record<string, string> = {
+  // Joker
+  'mirror_play': 'mirror_play',
+  'rule_twist': 'rule_twist',
+  'chaos leap': 'mirror_play',
+  'joker': 'mirror_play',
+  // Wall
+  'block': 'block',
+  'hold_ground': 'hold_ground',
+  'iron block': 'block',
+  'wall': 'block',
+  // Striker
+  'double_down': 'double_down',
+  'relentless': 'relentless',
+  'double strike': 'double_down',
+  'striker': 'double_down',
+  // Mastermind
+  'perfect_setup': 'perfect_setup',
+  'combo_boost': 'combo_boost',
+  'mind read': 'perfect_setup',
+  'mastermind': 'perfect_setup',
+}
+
 export function getAbility(abilityId: string): Ability | null {
-  return ABILITIES[abilityId] ?? null
+  const normalizedKey = abilityId.toLowerCase().replace(/_/g, ' ').trim()
+  const mappedId = ALIASES[abilityId] ?? ALIASES[normalizedKey] ?? abilityId
+  return ABILITIES[mappedId] ?? null
 }
 
 export function getClassAbilities(className: ClassName): Ability[] {
@@ -84,9 +109,18 @@ export function validateAbilityUse(
   className: ClassName | null,
   abilityAlreadyUsed: boolean,
 ): { valid: boolean; reason?: string } {
-  const ability = ABILITIES[abilityId]
+  const ability = getAbility(abilityId)
 
   if (!ability) {
+    if (className) {
+      const classAbilities = getClassAbilities(className)
+      if (classAbilities.length > 0) {
+        if (abilityAlreadyUsed) {
+          return { valid: false, reason: 'You have already used your class ability for this round' }
+        }
+        return { valid: true }
+      }
+    }
     return { valid: false, reason: 'Ability not found' }
   }
 

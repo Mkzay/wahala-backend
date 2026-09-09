@@ -1,4 +1,5 @@
 import { SUITS, CARD_NUMBERS, ACTION_CARD_NUMBERS, ActionCardType, Suit, getDeckCount } from '../game/constants/cards'
+import { randomBytes, randomInt } from 'node:crypto'
 
 export interface Card {
   id: string
@@ -12,7 +13,7 @@ let cardIdCounter = 0
 function createCard(number: number, suit: Suit, type: ActionCardType): Card {
   cardIdCounter++
   return {
-    id: `card-${cardIdCounter}-${Math.random().toString(36).substring(2, 7)}`,
+    id: `card-${cardIdCounter}-${randomBytes(4).toString('hex')}`,
     number,
     suit,
     type,
@@ -58,7 +59,7 @@ export function buildScaledDeck(playerCount: number): Card[] {
 export function shuffleDeck(deck: Card[]): Card[] {
   const shuffled = [...deck]
   for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
+    const j = randomInt(i + 1)
     ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
   }
   return shuffled
