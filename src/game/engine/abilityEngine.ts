@@ -69,6 +69,13 @@ export const ABILITIES: Record<string, Ability> = {
     description: 'When you play a combo, the final card in the sequence gains +1 to its effect.',
     tier: 'moderate',
   },
+  mind_read: {
+    id: 'mind_read',
+    name: 'Mind Read',
+    className: 'mastermind',
+    description: 'Clairvoyance: peek at an opponent\'s secret hand cards for this turn.',
+    tier: 'moderate',
+  },
 }
 
 export const ALIASES: Record<string, string> = {
@@ -90,7 +97,9 @@ export const ALIASES: Record<string, string> = {
   // Mastermind
   'perfect_setup': 'perfect_setup',
   'combo_boost': 'combo_boost',
-  'mind read': 'perfect_setup',
+  'mind_read': 'mind_read',
+  'mind read': 'mind_read',
+  'clairvoyance': 'mind_read',
   'mastermind': 'perfect_setup',
 }
 

@@ -20,6 +20,11 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
   const state = getGameState(gameId)
   if (!state) return null
 
+  // In progression mode, cannot exceed configured total rounds
+  if (state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds) {
+    return state
+  }
+
   const nextRoundNumber = state.round + 1
 
   // Process rules expiration
@@ -50,6 +55,7 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
 
     return {
       ...player,
+      class: null,
       status: 'active' as const,
       abilityUsed: false,
       activeShield: false,
@@ -95,10 +101,14 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
     reactionWindow: null,
     pendingPenalty: 0,
     pendingPenaltyType: null,
+    exposedHandsTo: {},
+    roundWinnerId: null,
   })
 
   return updatedState ?? null
 }
+
+const activeResolutions = new Set<string>()
 
 export async function resolveRoundEnd(
   gameId: string,
@@ -109,100 +119,120 @@ export async function resolveRoundEnd(
     throw new Error('Game not found')
   }
 
-  // Calculate tender resolution
-  const resolution = resolveRoundTender(state.players, checkUpPlayerId, state.mode, state.activeRules)
+  // Guard against duplicate / concurrent executions for the same round
+  if (activeResolutions.has(gameId) || state.phase === 'roundEnded' || state.phase === 'gameEnded') {
+    const resolution = resolveRoundTender(state.players, checkUpPlayerId, state.mode, state.activeRules)
+    const gameEnded = state.phase === 'gameEnded' || Boolean(state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds)
+    return { resolution, gameEnded, winnerId: state.winnerId }
+  }
 
-  // 1. Create round record in DB
-  const [dbRound] = await db
-    .insert(rounds)
-    .values({
-      gameId,
-      roundNumber: state.round,
-      winnerId: resolution.winnerId,
-      loserId: resolution.loserId,
-      endCondition: resolution.endCondition,
+  activeResolutions.add(gameId)
+  const isFinalProgressionRound = Boolean(
+    state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds
+  )
+  // Immediately lock state.phase synchronously to prevent concurrent actions during async DB operations
+  updateGameState(gameId, { phase: isFinalProgressionRound ? 'gameEnded' : 'roundEnded' })
+
+  try {
+    // Calculate tender resolution
+    const resolution = resolveRoundTender(state.players, checkUpPlayerId, state.mode, state.activeRules)
+
+    // 1. Create round record in DB
+    const [dbRound] = await db
+      .insert(rounds)
+      .values({
+        gameId,
+        roundNumber: state.round,
+        winnerId: resolution.winnerId,
+        loserId: resolution.loserId,
+        endCondition: resolution.endCondition,
+      })
+      .returning()
+
+    // 2. Award XP and coins to each participant
+    for (const playerRes of resolution.playerResults) {
+      const playerState = state.players.find((p) => p.userId === playerRes.userId)
+      const sameClass = playerState?.class === playerState?.previousClass && playerState?.class !== null
+
+      const reward = calculateRoundReward(
+        playerRes.position,
+        playerRes.userId === resolution.loserId,
+        sameClass,
+      )
+
+      // Save player round result to DB
+      await db.insert(roundResults).values({
+        roundId: dbRound.id,
+        userId: playerRes.userId,
+        classUsed: playerState?.class ?? 'joker',
+        cardValueSum: playerRes.cardValueSum,
+        position: playerRes.position,
+        xpEarned: reward.totalXp,
+        coinsEarned: reward.coins,
+        wasEliminated: playerRes.eliminated,
+      })
+
+      // Apply XP & coins to persistent user record
+      if (playerState?.class) {
+        await applyXPAndCoinsToUser(playerRes.userId, playerState.class, reward.totalXp, reward.coins)
+      }
+    }
+
+    // Update in-memory player statuses & cumulative scores
+    const updatedPlayers: GamePlayer[] = state.players.map((p) => {
+      const res = resolution.playerResults.find((pr) => pr.userId === p.userId)
+      if (!res) return p
+
+      return {
+        ...p,
+        status: res.eliminated ? ('eliminated' as const) : p.status,
+        previousClass: p.class, // Store previous class for commitment bonus check next round
+        cumulativeScore: res.cumulativeScore,
+        cardValueSum: res.cardValueSum,
+      }
     })
-    .returning()
 
-  // 2. Award XP and coins to each participant
-  for (const playerRes of resolution.playerResults) {
-    const playerState = state.players.find((p) => p.userId === playerRes.userId)
-    const sameClass = playerState?.class === playerState?.previousClass && playerState?.class !== null
+    // 3. Check for game end
+    let gameEnded = false
+    let winnerId: string | null = null
 
-    const reward = calculateRoundReward(
-      playerRes.position,
-      playerRes.userId === resolution.loserId,
-      sameClass,
-    )
+    if (state.mode === 'classic') {
+      const remainingActive = updatedPlayers.filter((p) => p.status !== 'eliminated')
+      if (remainingActive.length <= 1) {
+        gameEnded = true
+        winnerId = remainingActive[0]?.userId ?? resolution.winnerId
+      }
+    } else if (state.mode === 'progression') {
+      if (state.totalRounds && state.round >= state.totalRounds) {
+        gameEnded = true
+        // Winner = lowest cumulative score
+        const sortedByScore = [...updatedPlayers].sort((a, b) => a.cumulativeScore - b.cumulativeScore)
+        winnerId = sortedByScore[0]?.userId ?? null
+      }
+    }
 
-    // Save player round result to DB
-    await db.insert(roundResults).values({
-      roundId: dbRound.id,
-      userId: playerRes.userId,
-      classUsed: playerState?.class ?? 'joker',
-      cardValueSum: playerRes.cardValueSum,
-      position: playerRes.position,
-      xpEarned: reward.totalXp,
-      coinsEarned: reward.coins,
-      wasEliminated: playerRes.eliminated,
+    const nextPhase = gameEnded ? 'gameEnded' : 'roundEnded'
+
+    updateGameState(gameId, {
+      phase: nextPhase,
+      players: updatedPlayers,
+      winnerId: gameEnded ? winnerId : state.winnerId,
+      roundWinnerId: resolution.winnerId,
+      status: gameEnded ? 'finished' : 'active',
     })
 
-    // Apply XP & coins to persistent user record
-    if (playerState?.class) {
-      await applyXPAndCoinsToUser(playerRes.userId, playerState.class, reward.totalXp, reward.coins)
+    if (gameEnded) {
+      await db.update(games).set({ status: 'finished', winnerId, endedAt: new Date() }).where(eq(games.id, gameId))
     }
-  }
 
-  // Update in-memory player statuses & cumulative scores
-  const updatedPlayers: GamePlayer[] = state.players.map((p) => {
-    const res = resolution.playerResults.find((pr) => pr.userId === p.userId)
-    if (!res) return p
+    eventBus.emit('round:ended', { gameId, roundNumber: state.round, result: resolution })
 
-    return {
-      ...p,
-      status: res.eliminated ? ('eliminated' as const) : p.status,
-      previousClass: p.class, // Store previous class for commitment bonus check next round
-      cumulativeScore: res.cumulativeScore,
+    if (gameEnded) {
+      eventBus.emit('game:ended', { gameId, winnerId, finalStandings: updatedPlayers })
     }
-  })
 
-  // 3. Check for game end
-  let gameEnded = false
-  let winnerId: string | null = null
-
-  if (state.mode === 'classic') {
-    const remainingActive = updatedPlayers.filter((p) => p.status !== 'eliminated')
-    if (remainingActive.length <= 1) {
-      gameEnded = true
-      winnerId = remainingActive[0]?.userId ?? resolution.winnerId
-    }
-  } else if (state.mode === 'progression') {
-    if (state.totalRounds && state.round >= state.totalRounds) {
-      gameEnded = true
-      // Winner = lowest cumulative score
-      const sortedByScore = [...updatedPlayers].sort((a, b) => a.cumulativeScore - b.cumulativeScore)
-      winnerId = sortedByScore[0]?.userId ?? null
-    }
+    return { resolution, gameEnded, winnerId }
+  } finally {
+    activeResolutions.delete(gameId)
   }
-
-  const nextPhase = gameEnded ? 'gameEnded' : 'roundEnded'
-
-  updateGameState(gameId, {
-    phase: nextPhase,
-    players: updatedPlayers,
-    winnerId: gameEnded ? winnerId : state.winnerId,
-    status: gameEnded ? 'finished' : 'active',
-  })
-
-  if (gameEnded) {
-    await db.update(games).set({ status: 'finished', winnerId, endedAt: new Date() }).where(eq(games.id, gameId))
-  }
-
-  eventBus.emit('round:ended', { gameId, roundNumber: state.round, result: resolution })
-
-  if (gameEnded) {
-    eventBus.emit('game:ended', { gameId, winnerId, finalStandings: updatedPlayers })
-  }
-
-  return { resolution, gameEnded, winnerId }
 }

@@ -86,11 +86,12 @@ export function getAllActiveGames(): Map<string, GameState> {
  */
 export function sanitizeGameStateForUser(state: GameState, userId: string): any {
   const isExposedHandActive = state.activeRules.some((r) => r.ruleId === 'exposed_hand')
+  const allowedExposedTargets = state.exposedHandsTo?.[userId] ?? []
 
   const sanitizedHands: Record<string, any> = {}
 
   for (const pId of Object.keys(state.playerHands || {})) {
-    if (pId === userId || isExposedHandActive) {
+    if (pId === userId || isExposedHandActive || allowedExposedTargets.includes(pId)) {
       sanitizedHands[pId] = state.playerHands[pId]
     } else {
       // Hide cards for opponents, only expose card count
@@ -103,9 +104,18 @@ export function sanitizeGameStateForUser(state: GameState, userId: string): any 
     }
   }
 
+  const callingPlayer = state.players.find((p) => p.userId === userId)
+  const isMastermind = callingPlayer?.class === 'mastermind'
+
   return {
     ...state,
     playerHands: sanitizedHands,
-    market: state.market.map(() => ({ id: 'hidden', number: 0, suit: 'Hidden', type: 'normal' })),
+    market: state.market.map((card, idx) => {
+      // Mastermind Prescience passive: see the top card of the market!
+      if (idx === 0 && isMastermind) {
+        return card
+      }
+      return { id: 'hidden', number: 0, suit: 'Hidden', type: 'normal' }
+    }),
   }
 }

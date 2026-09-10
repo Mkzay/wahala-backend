@@ -48,6 +48,11 @@ export function registerGameHandlers(io: SocketIOServer, socket: Socket): void {
         return
       }
 
+      if (state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds) {
+        logger.info({ gameId: data.gameId, round: state.round, totalRounds: state.totalRounds }, 'Match reached total rounds limit, ignoring round:next')
+        return
+      }
+
       await roundService.startNewRound(data.gameId)
       await gameService.broadcastSanitizedStateToRoom(io, data.gameId)
     } catch (err: any) {
@@ -111,10 +116,32 @@ export function registerGameHandlers(io: SocketIOServer, socket: Socket): void {
     }
   })
 
+  socket.on('game:join', async (data: { gameId: string }) => {
+    try {
+      if (!data?.gameId) return
+      socket.join(`game:${data.gameId}`)
+      const userId = socket.data.user?.sub ?? 'spectator'
+      const rawState = getGameState(data.gameId)
+      if (rawState && !rawState.players.some((p) => p.userId === userId)) {
+        socket.join(`game:${data.gameId}:spectators`)
+      }
+      const state = await gameService.getGameStateSanitized(data.gameId, userId)
+      socket.emit('game:stateSnapshot', state)
+    } catch (err: any) {
+      logger.warn({ err: err?.message, userId: socket.data.user?.sub }, 'game:join failed')
+    }
+  })
+
   socket.on('game:state:request', async (data: { gameId: string }) => {
     try {
-      const userId = socket.data.user?.sub
-      if (!userId) return
+      if (!data?.gameId) return
+      const userId = socket.data.user?.sub ?? 'spectator'
+      socket.join(`game:${data.gameId}`)
+
+      const rawState = getGameState(data.gameId)
+      if (rawState && !rawState.players.some((p) => p.userId === userId)) {
+        socket.join(`game:${data.gameId}:spectators`)
+      }
 
       const state = await gameService.getGameStateSanitized(data.gameId, userId)
       socket.emit('game:stateSnapshot', state)

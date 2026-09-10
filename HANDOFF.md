@@ -121,6 +121,201 @@ The following decisions were explicitly agreed upon and MUST NOT be re-litigated
     - **Vector Glyph Geometry & Test Fix (`GameCard.tsx`)**: Replaced DOM `<text>W</text>` in `WhotSuitGlyph` with an authentic geometric SVG vector path. This eliminated DOM text selector conflicts in React Testing Library (`screen.getAllByText('W')`), resolving the failing test in `GameCard.test.tsx` (now strictly matching the 2 corner values) while ensuring pixel-perfect rendering across operating systems without system font dependencies.
     - **Turn Timer Countdown Normalization (`GameBoardTable.tsx`)**: Refactored `setTurnSecondsLeft` interval in `GameBoardTable.tsx` to display the full countdown cleanly (including 1s down to 0s) rather than cutting off at 1s. Aligned client-side auto-draw fallback to 0s to eliminate premature draw race conditions against the authoritative backend timer and prevent spurious "Move Rejected" error toasts.
 
+26. **Class Abilities & Passives Full-Stack Integration**:
+    - **Dual Active Abilities Hookup**:
+      - Supported dual abilities across all 4 classes: Joker (`mirror_play`, `rule_twist`), Wall (`block`, `hold_ground`), Striker (`double_down`, `relentless`), and Mastermind (`perfect_setup`, `mind_read`).
+      - Added `mind_read` to `abilityEngine.ts` and mapped aliases (`clairvoyance`, `mind read`).
+      - Updated `handleAbilityUse` in `gameService.ts` to populate `exposedHandsTo[userId]` with target opponent's hand cards and mark `abilityUsed: true`.
+      - Handled round reset in `roundService.startNewRound`, resetting `exposedHandsTo: {}`.
+    - **Authoritative Passives Engine**:
+      - **Mastermind (Prescience)**: In `gameState.ts` (`sanitizeGameStateForUser`), if the viewing user is a Mastermind, top card of market (`state.market[0]`) is retained face-up rather than hidden (`{ id: card.id, suit: card.suit, number: card.number }`). Opponent cards are also revealed if `state.exposedHandsTo[userId]` contains the target.
+      - **Wall (Fortress)**: In `executeDrawPenalty` and `handleCardDraw`, Wall's passive automatically softens forced card penalties >= 2 by 1 card when `hold_ground` is inactive, and halves the penalty when `hold_ground` is active.
+    - **Frontend Dual Arcade Abilities & Prescience HUD (`wahala-game`)**:
+      - Overhauled `AbilitiesPanel.tsx` with dual arcade buttons per class displaying ready/spent badges, tooltips, cooldown timers, and a dedicated passive aura pill.
+      - Added vector glyphs for `zap`, `lock`, `flame`, `shuffle`, and `eye` in `Icon.tsx`.
+      - Connected `marketTopCard` in `GameBoard.tsx` to `GameBoardTable.tsx`, rendering the revealed market card face-up with a glowing `👁 Prescience` pill when visible to a Mastermind player.
+    - **Verification**: Verified across backend Vitest suites (10/10 test files, 122 passing tests), `npx tsc --noEmit` (0 errors), frontend Vitest suites (12/12 test files, 26 passing tests), and Vite production build (0 errors).
+
+27. **WebMCP Integration for Autonomous Agent E2E Playtesting (`wahala-game`)**:
+    - **Dual-Bridge WebMCP Registry (`src/lib/webmcp/`)**:
+      - Implemented standard-compliant `WebMcpRegistryImpl` polyfilling `navigator.modelContext` (W3C Web Machine Learning Community Group draft shape) and simultaneously mounting `window.wahalaMcp` and `window.__WAHALA_MCP__` for universal scripting access.
+      - Dispatches browser `CustomEvent` observability events (`webmcp:tool:called`, `webmcp:tools:changed`).
+    - **In-Game Capability Surface (`gameTools.ts` & `useWebMcp.ts`)**:
+      - Exposes 7 strongly typed semantic tools to autonomous agents: `get_game_state`, `play_card`, `draw_card`, `use_class_ability`, `respond_to_penalty`, `select_class`, `next_round`.
+      - `get_game_state` produces LLM-optimized summaries with pre-evaluated card playability (`isPlayable`), active sigil, suit demands, reaction window timers, and opponent cards (with clairvoyance support).
+      - Mounted natively in `GameBoard.tsx` and `ClassSelection.tsx` via `useWebMcp({ gameId })`.
+    - **Autonomous Playtesting Loop & Strategic 2-Player Multi-Agent Swarm**:
+      - Created `scripts/playtest-agent.mjs` providing an automated agent playtesting loop capable of driving complete games end-to-end to expose edge cases and softlocks.
+      - Implemented `scripts/multi-agent-swarm.mjs` using Playwright: drives two concurrent isolated incognito browser contexts (AgentAlpha and AgentBravo), authenticating with user credentials, creating/joining a 1v1 Classic Arena room, readying up, launching match, and executing turns concurrently via WebMCP tools.
+      - **Competitive Play-to-Win AI Heuristics (`chooseStrategicCard` & `chooseOptimalSuitDemand`)**:
+        - Prioritizes extra-turn cards (1: Hold On, 8: Suspension, 14: General Market) to chain moves and rapidly deplete hand size.
+        - Drops attack cards (2: Pick Two, 5: Pick Three) aggressively to inflict forced card penalties on opponents.
+        - Strategic class synergy: Strikers trigger `double_down` immediately before playing 2 or 5 to double penalties (Pick 2 -> Pick 4, Pick 3 -> Pick 6).
+        - Masterminds invoke `mind_read` to inspect opponent hands via clairvoyance, and use `perfect_setup` to swap dead high cards with the top card of the market.
+        - The Wall absorbs attacks during the 5s reaction window using `block` and softens damage via `hold_ground`.
+        - Whot 20 wildcards dynamically analyze the player's remaining hand and demand the player's dominant suit.
+        - Low-market tender defense: When the market has < 20 cards, players proactively dump highest-point cards (13, 12, 11...) to minimize tender scoring penalties.
+      - Added `npm run swarm` and `npm run swarm:headless` commands to `wahala-game/package.json`.
+    - **Verification**: Verified across 13 frontend test files (35/35 passing tests, including 9 WebMCP registry/tool tests in `webMcp.test.ts`), and clean Vite production build (0 errors).
+
+28. **Multi-Agent Spectator Mode & Automated Game Logic QA Audit (`wahala-game`)**:
+    - **Dual Tiled Spectator Windows (`multi-agent-swarm.mjs`)**:
+      - Launched two separate Chromium instances with explicit display coordinates split across 1920x1080 resolution:
+        - Left Window (`--window-position=0,0`, `--window-size=955,1040`): Host (AgentAlpha / Mastermind).
+        - Right Window (`--window-position=960,0`, `--window-size=955,1040`): Challenger (AgentBravo / Wall).
+      - Configured `viewport: null` so both viewports dynamically scale and render the full UI cleanly without scrollbars or letterboxing.
+      - Applied `--mute-audio` on browser 2 (AgentBravo) to prevent audio echoing/clashing while keeping live arena sound effects synchronized on browser 1 (AgentAlpha).
+      - Set explicit document titles (`Wahala Arena [Host: AgentAlpha]` & `Wahala Arena [Challenger: AgentBravo]`).
+      - Implemented Windows foreground window activation (`AppActivate`) via PowerShell COM to bring the spectator windows to the front over background IDE/terminal windows.
+    - **Comprehensive QA Game Logic Telemetry**:
+      - Instrumented the autonomous playtest runner with automated QA audit tracking:
+        - **Card Randomness & Repetition**: Tracks all dealt/drawn cards across rounds to audit deck variety and ensure no repeated stuck card loops.
+        - **Winnability & Progression**: Verifies rounds end properly through 0-card Check-Up or market-exhaustion Tender scoring.
+        - **Class Synergy & Reaction Timing**: Audits Mastermind prescience & market swaps, Striker combo doubling, Wall damage mitigation, and reaction window defenses.
+        - **Bug & Error Detection**: Captures WebMCP tool rejections, network latency hiccups, and unhandled exceptions.
+    - **Verification**: Verified with `npm run build` in `wahala-game` (0 errors) and Vitest suite in `wahala-backend` (122/122 tests passing).
+
+29. **Progression Mode Tournament Automation, Mobile Viewport Emulation & 4-Class Cycling (`wahala-game`)**:
+    - **Progression Mode Swarm Defaults**:
+      - Defaulted room creation in `scripts/multi-agent-swarm.mjs` to **Progression Mode** (`gameMode: 'progression'`).
+      - Handled multi-round lifecycle: Host automatically advances rounds via WebMCP `next_round` tool upon `roundEnded` phase.
+      - Tracks cumulative point scoring, round winners, tender resolutions, and final standings.
+    - **Mobile Viewport Emulation Mode (`npm run swarm:mobile`)**:
+      - Added `--mobile` flag launching two parallel mobile contexts (`390x844` iPhone/Pixel standard) with `hasTouch: true` and `isMobile: true`.
+      - Positioned mobile windows side-by-side on screen (`430x920`), validating responsive hand fan swiping, suit demand popup clearance, and touch targets.
+    - **4-Class Tactical Cycling & 5s Reaction Windows**:
+      - Agents rotate through all 4 classes across rounds (Striker, Wall, Mastermind, Joker).
+      - Wall proactively activates `block` to raise iron shield (`activeShield: true`), guaranteeing 5s reaction windows open when attacked by Pick 2 or Pick 3 cards.
+      - Joker proactively uses `rule_twist` when blocked and defends with `mirror_play` in reaction windows.
+    - **Verification**: Verified with `npm run build` in `wahala-game` (0 errors) and Vitest suite in `wahala-backend` (122/122 tests passing).
+
+30. **4-Player Competitive Esports Tournament Swarm & Quad-Screen Broadcast (`wahala-game`)**:
+    - **4 Autonomous Contenders**:
+      - `AgentAlpha` (*Striker Aggressor*): `Ayomikunwahab18@gmail.com`
+      - `AgentBravo` (*Iron Wall Veteran*): `Ayomixel@gmail.com`
+      - `AgentCharlie` (*Mastermind Tactician*): `ayomikun.charlie@wahala.gg`
+      - `AgentDelta` (*Trickster Joker*): `ayomikun.delta@wahala.gg`
+      - Handles automatic UI-driven registration for new accounts.
+    - **2x2 Esports Quad Broadcast Grid (1920x1080 Layout)**:
+      - Top-Left: AgentAlpha (0,0, 955x510, live audio).
+      - Top-Right: AgentBravo (960,0, 955x510, muted).
+      - Bottom-Left: AgentCharlie (0,520, 955x510, muted).
+      - Bottom-Right: AgentDelta (960,520, 955x510, muted).
+      - Supports 4-phone side-by-side mobile mode (`npm run swarm:mobile`).
+    - **Professional Outsmarting AI Heuristics (`chooseProCard` & `chooseProSuitDemand`)**:
+      - **Check-Up Denial**: Identifies opponents with $\le 2$ cards and aggressively attacks or suspends them to prevent round-ending check-ups.
+      - **Chain Sequencing**: Chains extra-turn action cards (1, 8, 14) to maintain table initiative.
+      - **Targeted Class Synergies**: Striker `double_down` combo amplification; Wall `block` shield fortification; Mastermind `mind_read` clairvoyance on check-up threats; Joker `rule_twist` suit disruption & `mirror_play` reaction deflections.
+      - **Tender Scoring Defense**: Dumps high-value cards when market $< 18$.
+    - **QA Game Engineering & Esports Match Audit**:
+      - Outputs full contender scoreboard (turns, cards played, cards drawn, attacks launched, abilities used, reactions defended).
+      - Records cumulative scores across rounds, deck exploration ratio, and contender design feedback.
+    - **Verification**: Verified with `npm run build` in `wahala-game` (0 errors) and Vitest suite in `wahala-backend` (122/122 tests passing).
+
+31. **Instant Spectator Access & Target Route Preservation (`wahala-game`)**:
+    - **Preserved Redirect Target in AuthGuard (`routes.tsx`)**:
+      - Updated `AuthGuard` to pass `state={{ from: location }}` to `<Navigate to="/auth" />`, preventing target URLs (e.g. `/rooms/:roomId`) from being lost when an unauthenticated browser opens a room link.
+      - Updated `Auth.tsx` to read `destination = location.state?.from?.pathname` and navigate directly to the target room upon login rather than defaulting to `/home`.
+    - **1-Click Instant Guest Spectator Mode (`Auth.tsx`)**:
+      - Seeded a dedicated `Spectator` account (`spectator@wahala.gg` / `Wayomikun1234$`) into the PostgreSQL database via `scripts/seed-agents.ts`.
+      - Added a 1-click **"👁️ Instant Spectator Access"** button to `/auth`. Clicking it authenticates instantly as Spectator and redirects straight into the tournament room without requiring credentials.
+    - **Verification**: Verified with `npm run build` in `wahala-game` (0 errors).
+
+32. **Spectator Streaming, Active Game ID Resolution & GameGuard Bypass**:
+    - **Backend Active Game ID Lookup (`roomService.ts`)**:
+      - In `getRoom(roomId)`, if `status === 'in_progress'`, resolved `activeGameId` by querying the latest game record from the `games` table (`where(eq(games.roomId, roomId)).orderBy(desc(games.startedAt)).limit(1)`).
+      - Added `activeGameId?: string | null` to the `Room` interface in both `wahala-backend` and `wahala-game`.
+    - **Lobby In-Progress Redirection (`Lobby.tsx`)**:
+      - In `Lobby.tsx`, added lifecycle check: when `room` loads with `status === 'in_progress'` and `activeGameId`, it automatically navigates to `/game/${room.activeGameId}/board`, preventing spectators who arrive after match launch from being stranded in the lobby.
+    - **GameGuard Permissive Match Entry (`routes.tsx`)**:
+      - Updated `GameGuard` in `routes.tsx` to permit authenticated users directly into `/game/:gameId/*` without requiring transient in-memory `canAccessGame` flag, resolving page refresh, direct link sharing, and second-monitor spectator entry.
+    - **Dynamic Socket Channels & Spectator Broadcast (`gameService.ts`, `gameHandlers.ts`, `socketService.ts`)**:
+      - Added `game:join` handler in backend socket handlers and registered non-player sockets to `game:${gameId}:spectators`.
+      - Updated `broadcastSanitizedStateToRoom` to emit spectator-sanitized state (`sanitizeGameStateForUser(state, 'spectator')`) to `game:${gameId}:spectators` so viewers receive live state updates across turns, plays, and draws.
+      - Updated `socketService.connect` in frontend to emit dynamic `game:join` and `room:join` events if the socket is already established.
+    - **Live Spectator Board Experience (`GameBoard.tsx`)**:
+      - Added `isSpectator` detection.
+      - Rendered a live spectator feed badge in the header.
+      - Gated player hand tray and abilities panel to active contenders only; rendered a live arena scoreboard for spectators displaying all 4 contenders, remaining card counts, and turn highlights.
+    - **Multi-Agent Swarm Spectator Launcher & Screen Offset (`multi-agent-swarm.mjs`)**:
+      - Supported `--screen 2` / `--screen-2` CLI flag (`SCREEN_OFFSET = 1920`) to easily project contenders onto extended secondary displays.
+      - Automatically invokes `Start-Process '${BASE_URL}/game/${gameId}/board'` on Windows when the match goes live, opening the spectator view directly in the user's default browser.
+
+33. **Fuzzy UUID Resolution, Keyword Matching, and Universal Spectator Routing**:
+    - **Root Cause of 404 on `87f0afca-dbc4-4c37-90cc-3cc3ff7f57992`**:
+      - The database room ID was `87f0afca-dbc4-4c37-90cc-3c3ff7f57992` (12-char ending).
+      - The user's browser made a request with an accidental extra `c` in the last block (`3cc3ff7f57992`, 13 chars), which failed strict `UUID_REGEX` validation and returned `404: The requested room does not exist.` / `404: Room not found.`
+    - **Backend Robust Resolution (`resolveRoomId` in `roomService.ts`)**:
+      - Added multi-tier resolution:
+        1. Exact UUID match.
+        2. Keyword match: `'latest'`, `'active'`, `'live'` resolves to the most recent `in_progress` room in PostgreSQL.
+        3. Room code match: accepts human-readable room codes (e.g. `WHL-EUDP` or `EUDP`).
+        4. Fuzzy UUID prefix match: if input length $\ge 20$, queries via `sql\`${rooms.id}::text LIKE ${prefix + '%'}\``, recovering from trailing copy-paste typos and off-by-one errors seamlessly.
+      - Wired `resolveRoomId` across `getRoom`, `getReadyState`, and `joinRoom`.
+    - **Frontend Universal Spectator Entry (`wahala-game`)**:
+      - Added `/spectate` route in `routes.tsx` that navigates to `/rooms/latest`.
+      - Added glowing **"Watch Live"** link in `DashboardNavBar.tsx` (top right).
+      - Updated 1-click spectator login in `Auth.tsx` to automatically direct to `/rooms/latest` if no prior destination was set.
+
+34. **Progression Intermission, WebMCP Persistence & Automatic Round Advance Engine**:
+    - **Root Cause of Progression Round Stalling**:
+      - `RoundEnd.tsx` and `GameEnd.tsx` were static mockup views that failed to mount `useGameSocket` and `useWebMcp`.
+      - When navigating to `/game/:gameId/round-end`, `useWebMcp` unmounted, deleting `window.wahalaMcp`.
+      - Autonomous agents running `multi-agent-swarm.mjs` crashed with `TypeError: Cannot read properties of undefined (reading 'callTool')` when invoking `next_round`.
+      - In `roundService.startNewRound`, `player.class` was not reset to `null`, causing agents in Round 2's `classSelection` phase to skip `select_class`, halting the transition to `roundActive`.
+    - **Full Remediation**:
+      - **Backend (`roundService.ts`, `types/game.ts`)**:
+        - Added `roundWinnerId?: string | null` to `GameState`.
+        - Recorded each player's exact round penalty `cardValueSum` on `updatedPlayers` in `resolveRoundEnd`.
+        - Reset `player.class = null` and `roundWinnerId = null` in `startNewRound`, allowing players and swarm agents to enter `classSelection` afresh for commitment bonus evaluation and cleanly trigger `roundActive` when all lock in.
+      - **Frontend (`RoundEnd.tsx`, `GameEnd.tsx`, `types/game.ts`)**:
+        - Mounted `useParams`, `useGameSocket`, `useGamePhaseRouting`, and `useWebMcp` in `RoundEnd.tsx` and `GameEnd.tsx`.
+        - Replaced mock players and static points with live player state snapshots (`cardValueSum`, `cumulativeScore`, round victor badge).
+        - Added automated 8-second intermission countdown timer that triggers `socketService.emit('round:next', { gameId })`.
+35. **Round Idempotency, Market Depletion Race Condition Guard & Upper Round Cap**:
+    - **Root Cause of "Round 7/5" & Skipped Rounds**:
+      - When `state.market.length === 0`, `handleCardDraw` triggered `resolveRoundEnd(gameId, null)`.
+      - Because `resolveRoundEnd` performs multiple asynchronous database insertions (`db.insert(rounds)`, `db.insert(roundResults)`, and `applyXPAndCoinsToUser`), `state.phase` remained `'roundActive'` for several seconds.
+      - Autonomous swarm agents polling every 1.5s fired additional draw requests before the first resolution finished. This caused `resolveRoundEnd` to execute 4 times concurrently for the same round, quadrupling penalty point increments and inserting 4 duplicate records per round in PostgreSQL.
+      - The multiple duplicate `round:ended` events queued up in the WebSocket room and arrived during subsequent rounds, triggering rapid-fire `round:next` calls that instantly skipped Rounds 2, 3, 5, and 6.
+      - Furthermore, `startNewRound` and `round:next` lacked an upper bound check on `state.totalRounds`, allowing games to advance past round 5 up to round 7.
+    - **Remediation**:
+      - **Backend Idempotency & Phase Lock (`roundService.ts`, `gameService.ts`)**:
+        - Added `activeResolutions: Set<string>` guard and synchronous `updateGameState(gameId, { phase: 'roundEnded' })` lock immediately before any async DB queries.
+        - Guarded `resolveRoundEnd` so redundant or in-flight calls return cleanly without re-inserting round records or re-awarding XP.
+        - Capped `startNewRound` and `round:next` socket handlers: if `state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds`, round advancement is rejected.
+      - **Swarm Preset Selector (`multi-agent-swarm.mjs`)**:
+        - Updated preset button locator to match `👥 4 Players` button on the room creation page, ensuring 4-player progression rooms reliably configure 4 max players and 5 total rounds.
+      - **Frontend Polish (`main.tsx`)**:
+36. **Multi-Contender Table Layout, Spectator-Safe Reaction Window & Progression Finale Closure**:
+    - **Root Causes**:
+      - *Layout Overlap (4 Players Showing 3)*: `positionClass` in `GameBoardTable.tsx` modulo'd by 3 (`index % 3`), mapping both Player 0 and Player 3 to `.opponent-left`. In spectator view (where local user is not seated at bottom), the 4th contender stacked directly on top of the 1st contender.
+      - *Reaction Modal in Spectator View*: The reaction window modal previously only checked `reactionWindowEndsAtMs && timeLeft > 0` without verifying `reactionTargetUserId === localUserId`, rendering interactive counter/absorb buttons to spectators and third-party players.
+      - *Advancing to Round 6 in 5-Round Match*: `multi-agent-swarm.mjs` and `RoundEnd.tsx` had no check for `round >= totalRounds` during intermission, attempting to call `next_round` even after Round 5 concluded.
+    - **Remediation**:
+      - **Table Seating Ergonomics (`globals.css`, `GameBoardTable.tsx`)**:
+        - Added `.opponent-bottom`, `.opponent-top-left`, `.opponent-top-right`, `.opponent-bottom-left`, `.opponent-bottom-right` CSS slots.
+        - Updated `positionClass` to dynamically support 1 through 8 contenders cleanly around the parlor oval with zero visual overlaps.
+      - **Target-Restricted Reaction Window (`GameBoardTable.tsx`, `GameBoard.tsx`)**:
+        - Passed `reactionWindowTargetId`, `reactionWindowAttackerId`, and `isSpectator` into `GameBoardTable`.
+        - Restriced interactive `Reflect / Counter` and `Absorb Penalty` buttons strictly to the player being targeted (`targetUserId === localUserId`).
+        - Spectators and non-target contenders now see an informational broadcast banner explaining the clash without interactive button prompts.
+      - **Progression Finale & Standings Routing (`roundService.ts`, `gameService.ts`, `RoundEnd.tsx`, `multi-agent-swarm.mjs`)**:
+        - Backend synchronously sets `phase: 'gameEnded'` immediately upon detecting final round check-up or market depletion, preventing any intermission state.
+        - In `RoundEnd.tsx`, disabled the 8-second `round:next` auto-advance timer for the final round and updated the primary CTA to navigate directly to the final championship standings.
+        - In `multi-agent-swarm.mjs`, added final round guard to prevent host bot from calling `next_round` when all rounds are completed.
+
+37. **Render Production Deployment ESM Module Resolution**:
+    - **Root Cause**:
+      - Render runs `npm install; npm run build` followed by `npm start` (`node dist/server.js`).
+      - With `"type": "module"` in `package.json`, Node's native ESM loader requires exact file extensions for relative imports (`import { app } from './app.js'`).
+      - TypeScript's compiler (`tsc --outDir dist`) preserves extensionless relative imports (`import { app } from './app'`), causing Node to crash on Render with `ERR_MODULE_NOT_FOUND: Cannot find module '/opt/render/project/src/dist/app' imported from /opt/render/project/src/dist/server.js`.
+    - **Remediation**:
+      - Configured production bundling in `wahala-backend`: `"build": "tsc --noEmit && esbuild src/server.ts --bundle --platform=node --format=esm --outdir=dist --packages=external"`.
+      - Added `esbuild` as a production dependency in `package.json`.
+      - Type check (`tsc --noEmit`) validates all types, and `esbuild` bundles internal application files into a single, high-performance `dist/server.js` while keeping external npm packages external, completely eliminating runtime relative import errors.
+      - Verified with `node dist/server.js` test harness (exits 0 cleanly with `VERIFIED_STARTUP_OK`).
+
 ---
 
 ## 5. Open Questions / Deferred Items

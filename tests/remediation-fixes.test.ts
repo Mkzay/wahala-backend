@@ -8,6 +8,7 @@ import {
   updatePlayer,
   removeGameState,
   getPlayerHand,
+  sanitizeGameStateForUser,
 } from '../src/game/state/gameState'
 import { calculateCardValueSum } from '../src/game/engine/cardEngine'
 import { resolveRoundTender } from '../src/game/engine/tenderEngine'
@@ -285,7 +286,26 @@ describe('Wahala Backend Remediation Fixes', () => {
       // 8. Joker: rule_twist -> declaredSuit
       await handleAbilityUse(TEST_GAME_ID, 'p3', 'rule_twist', 'Triangle')
       expect(getGameState(TEST_GAME_ID)!.declaredSuit).toBe('Triangle')
-    })
+
+      // Reset ability used
+      updatePlayer(TEST_GAME_ID, 'p4', { abilityUsed: false })
+
+      // 9. Mastermind: mind_read -> exposedHandsTo
+      await handleAbilityUse(TEST_GAME_ID, 'p4', 'mind_read', 'p1')
+      const p4State = getGameState(TEST_GAME_ID)!
+      expect(p4State.exposedHandsTo?.['p4']).toContain('p1')
+
+      // Verify sanitizeGameStateForUser exposes p1's hand to p4 and reveals top market card
+      const sanitizedForP4 = sanitizeGameStateForUser(p4State, 'p4')
+      expect(sanitizedForP4.playerHands['p1'][0].id).toBe('card-1')
+      expect(sanitizedForP4.market[0].id).not.toBe('hidden')
+      expect(sanitizedForP4.market[0].id).toBe(p4State.market[0].id)
+
+      // Verify sanitizeGameStateForUser still hides p1's hand from p2
+      const sanitizedForP2 = sanitizeGameStateForUser(p4State, 'p2')
+      expect(sanitizedForP2.playerHands['p1'][0].id).toBe('hidden')
+      expect(sanitizedForP2.market[0].id).toBe('hidden')
+    }, 15000)
 
     it('prevents reaction exploit: non-Joker (Wall with active shield) cannot reflect, forced to absorb and shield cleared', async () => {
       const p1 = makePlayer('p1', 'Alice', [makeCard(2, 'Circle', 'pick_2', 'p1-pick2'), makeCard(9, 'Square')], { class: 'striker' })
@@ -414,6 +434,27 @@ describe('Wahala Backend Remediation Fixes', () => {
       // 3 penalty softened to Math.ceil(3/2) = 2 cards drawn
       const aliceHand = getPlayerHand(TEST_GAME_ID, 'p1')
       expect(aliceHand.length).toBe(1 + 2) // 1 initial + 2 drawn
+    })
+
+    it('Wall Fortress passive softens incoming forced draw penalty by 1 card when draw >= 2', async () => {
+      const p1 = makePlayer('p1', 'Alice', [makeCard(8, 'Cross')], { class: 'wall' })
+      const p2 = makePlayer('p2', 'Bob', [makeCard(3, 'Triangle')])
+
+      const market = [
+        makeCard(1, 'Circle', 'normal', 'm1'),
+        makeCard(2, 'Circle', 'normal', 'm2'),
+        makeCard(3, 'Circle', 'normal', 'm3'),
+      ]
+
+      const state = setupTestGame([p1, p2], { p1: [makeCard(8, 'Cross')], p2: [makeCard(3, 'Triangle')] }, makeCard(5, 'Cross'), market)
+      state.pendingPenalty = 3
+      state.pendingPenaltyType = 'pick_3'
+
+      await handleCardDraw(TEST_GAME_ID, 'p1')
+
+      // Fortress softens 3 cards to 3 - 1 = 2 cards drawn
+      const aliceHand = getPlayerHand(TEST_GAME_ID, 'p1')
+      expect(aliceHand.length).toBe(1 + 2)
     })
   })
 

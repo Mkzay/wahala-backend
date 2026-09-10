@@ -72,6 +72,8 @@ export interface GameState {
   comboChainLength: number
   lastPlayedCard: Card | null
   winnerId: string | null
+  roundWinnerId?: string | null
+  exposedHandsTo?: Record<string, string[]>
 }
 
 export interface GameHistory {

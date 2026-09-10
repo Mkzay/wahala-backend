@@ -168,6 +168,10 @@ export async function broadcastSanitizedStateToRoom(io: any, gameId: string): Pr
     const sanitized = sanitizeGameStateForUser(state, player.userId)
     io.to(`user:${player.userId}`).emit('game:stateSnapshot', sanitized)
   }
+
+  // Also broadcast sanitized spectator state to all viewers connected to spectator channel
+  const spectatorSanitized = sanitizeGameStateForUser(state, 'spectator')
+  io.to(`game:${gameId}:spectators`).emit('game:stateSnapshot', spectatorSanitized)
 }
 
 export async function handleClassSelection(gameId: string, userId: string, className: ClassName): Promise<GameState> {
@@ -265,6 +269,10 @@ export async function handleCardPlay(
   // Check Check-Up (last card played!)
   if (newHand.length === 0) {
     cancelTurnTimer(gameId)
+    const isFinalProgressionRound = Boolean(
+      state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds
+    )
+    updateGameState(gameId, { phase: isFinalProgressionRound ? 'gameEnded' : 'roundEnded' })
     const { resolution, gameEnded, winnerId } = await resolveRoundEnd(gameId, userId)
     return {
       type: 'check_up',
@@ -440,14 +448,23 @@ export async function handleCardDraw(
   // Check market exhaustion
   if (state.market.length === 0) {
     cancelTurnTimer(gameId)
+    const isFinalProgressionRound = Boolean(
+      state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds
+    )
+    updateGameState(gameId, { phase: isFinalProgressionRound ? 'gameEnded' : 'roundEnded' })
     const { gameEnded } = await resolveRoundEnd(gameId, null)
     return { type: 'round_ended', gameEnded }
   }
 
   let drawCount = state.pendingPenalty && state.pendingPenalty > 0 ? state.pendingPenalty : 1
   const drawingPlayer = state.players.find((p) => p.userId === userId)
-  if (state.pendingPenalty && state.pendingPenalty > 0 && drawingPlayer?.class === 'wall' && drawingPlayer.holdGroundActive) {
-    drawCount = Math.ceil(drawCount / 2)
+  if (state.pendingPenalty && state.pendingPenalty > 0 && drawingPlayer?.class === 'wall') {
+    if (drawingPlayer.holdGroundActive) {
+      drawCount = Math.ceil(drawCount / 2)
+    } else if (drawCount >= 2) {
+      // Wall Fortress passive: soften heavy incoming penalties by 1 card
+      drawCount = Math.max(1, drawCount - 1)
+    }
   }
   const { drawn, remaining } = drawCards(state.market, drawCount)
   const drawnCard = drawn[0]
@@ -539,6 +556,27 @@ export async function handleAbilityUse(
         ? targetUserId
         : 'Circle') as Suit
       updateGameState(gameId, { declaredSuit: newSuit })
+      updatePlayer(gameId, userId, { abilityUsed: true })
+      break
+    }
+    case 'mind_read': {
+      const validOpponent = targetUserId
+        ? state.players.find((p) => p.userId === targetUserId && p.userId !== userId && p.status === 'active')
+        : state.players.find((p) => p.userId !== userId && p.status === 'active')
+      const targetId = validOpponent?.userId
+      if (targetId) {
+        const currentExposed = state.exposedHandsTo ?? {}
+        const viewerExposed = [...(currentExposed[userId] ?? [])]
+        if (!viewerExposed.includes(targetId)) {
+          viewerExposed.push(targetId)
+        }
+        updateGameState(gameId, {
+          exposedHandsTo: {
+            ...currentExposed,
+            [userId]: viewerExposed,
+          },
+        })
+      }
       updatePlayer(gameId, userId, { abilityUsed: true })
       break
     }
@@ -654,9 +692,12 @@ function executeDrawPenalty(gameId: string, userId: string, count: number): void
   const targetPlayer = state.players.find((p) => p.userId === userId)
   let actualCount = count
 
-  // Wall Hold Ground ability: reduce draw penalty by half rounded up
+  // Wall Hold Ground active ability: reduce draw penalty by half rounded up
   if (targetPlayer?.class === 'wall' && targetPlayer.holdGroundActive) {
     actualCount = Math.ceil(count / 2)
+  } else if (targetPlayer?.class === 'wall' && count >= 2) {
+    // Wall Fortress passive: soften heavy incoming penalties by 1 card
+    actualCount = Math.max(1, count - 1)
   }
 
   // Active Shield Token auto-blocks penalty
