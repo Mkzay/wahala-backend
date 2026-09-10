@@ -10,7 +10,9 @@ let io: Server | null = null
 export function initializeSocket(httpServer: HttpServer): Server {
   io = new Server(httpServer, {
     cors: {
-      origin: env.FRONTEND_URL,
+      origin: (origin, callback) => {
+        callback(null, true)
+      },
       credentials: true,
       methods: ['GET', 'POST'],
     },

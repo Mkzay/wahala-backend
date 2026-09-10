@@ -15,16 +15,31 @@ export const app = express()
 
 app.use(helmet())
 app.use(cors({
-  origin: env.FRONTEND_URL,
+  origin: (origin, callback) => {
+    // Allow server-to-server, curl, health-checks, or any web client origin
+    callback(null, true)
+  },
   credentials: true,
-  methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'],
 }))
 app.use(express.json())
 app.use(requestLogger)
 app.use(apiLimiter)
 
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', uptime: process.uptime() })
+// Root & Health check endpoints (supports GET and HEAD for Render health checks)
+app.all(['/', '/health'], (_req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    name: 'Wahala Game Server',
+    version: '0.0.1',
+    uptime: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
+  })
+})
+
+// Browser favicon placeholder
+app.get('/favicon.ico', (_req, res) => {
+  res.status(204).end()
 })
 
 // Support both /v1/* and /* route paths for compatibility

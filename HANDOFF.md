@@ -316,6 +316,11 @@ The following decisions were explicitly agreed upon and MUST NOT be re-litigated
       - Type check (`tsc --noEmit`) validates all types, and `esbuild` bundles internal application files into a single, high-performance `dist/server.js` while keeping external npm packages external, completely eliminating runtime relative import errors.
       - Verified with `node dist/server.js` test harness (exits 0 cleanly with `VERIFIED_STARTUP_OK`).
 
+38. **Render Root Health Checks (`HEAD /`, `GET /`) & Permissive CORS Configuration**:
+    - Added root route handlers `app.all(['/', '/health'])` in `src/app.ts` responding with 200 OK, server metadata, uptime, and timestamp for Render automated health pingers (`HEAD /`) and direct browser queries (`GET /`).
+    - Added `GET /favicon.ico` returning 204 No Content to eliminate 404 noise in production logs.
+    - Updated Express and Socket.io CORS handlers to accept requests dynamically across localhost, preview environments, and production domains without blocking valid web clients.
+
 ---
 
 ## 5. Open Questions / Deferred Items
