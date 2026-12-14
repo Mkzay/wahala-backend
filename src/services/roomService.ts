@@ -7,6 +7,8 @@ import { eq, and, or, like, sql, desc } from 'drizzle-orm'
 import { AppError } from '../utils/appError'
 import type { Room, CreateRoomInput, UpdateRoomInput, RoomFilterParams, RoomReadyState } from '../types/room'
 import type { GameState } from '../types/game'
+import { getAllActiveGames } from '../game/state/gameState'
+import { leaveGame } from './gameDepartureService'
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -351,6 +353,9 @@ export async function leaveRoom(roomId: string, userId: string): Promise<void> {
     throw new AppError('ROOM_NOT_FOUND', 'The requested room does not exist.', 404)
   }
 
+  const game = [...getAllActiveGames().values()].find(state => state.roomId === roomId)
+  if (game) await leaveGame(game.gameId, userId)
+
   await db
     .delete(roomPlayers)
     .where(and(
@@ -358,7 +363,7 @@ export async function leaveRoom(roomId: string, userId: string): Promise<void> {
       eq(roomPlayers.userId, userId),
     ))
 
-  if (room.hostId === userId) {
+  if (room.hostId === userId && room.status === 'waiting') {
     await db
       .update(rooms)
       .set({ status: 'disbanded' })

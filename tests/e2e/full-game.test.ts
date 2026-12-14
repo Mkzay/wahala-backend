@@ -21,7 +21,7 @@ const waitForEvent = (socket: ClientSocket, event: string, timeout = 10000): Pro
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const E2E_TIMEOUT = 90000
+const E2E_TIMEOUT = 180000
 
 describe('Full Game E2E', () => {
   beforeAll(async () => {
@@ -265,6 +265,40 @@ describe('Full Game E2E', () => {
       await connected
       sockets[0].emit('game:state:request', { gameId })
       expect(await reconnected).toEqual({ gameId, userId: host.userId })
+
+      // Intentional exits use the existing HTTP API and update every remaining client.
+      const waitForSnapshot = (socket: ClientSocket, matches: (state: any) => boolean, timeoutMs = 10000): Promise<any> => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { socket.off('game:stateSnapshot', receive); reject(new Error('Departure snapshot timed out')) }, timeoutMs)
+        const receive = (payload: any) => {
+          const snapshot = payload.game ?? payload
+          if (!matches(snapshot)) return
+          clearTimeout(timer); socket.off('game:stateSnapshot', receive); resolve(snapshot)
+        }
+        socket.on('game:stateSnapshot', receive)
+      })
+      const hostDeparture = waitForSnapshot(sockets[3], state => state.players.some((p: any) => p.userId === host.userId && p.hasLeft))
+      const leaveHost = await fetch(`${baseUrl}/v1/rooms/${roomId}/leave`, { method: 'POST', headers: { Authorization: `Bearer ${host.token}` } })
+      expect(leaveHost.status).toBe(200)
+      const afterHost = await hostDeparture
+      expect(afterHost.status).toBe('active')
+      expect(afterHost.players.filter((p: any) => p.status === 'active')).toHaveLength(3)
+      expect(afterHost.currentTurnPlayerId).not.toBe(host.userId)
+
+      const twoRemain = waitForSnapshot(sockets[3], state => state.players.filter((p: any) => p.status === 'active').length === 2)
+      expect((await fetch(`${baseUrl}/v1/rooms/${roomId}/leave`, { method: 'POST', headers: { Authorization: `Bearer ${users[1].token}` } })).status).toBe(200)
+      expect((await twoRemain).status).toBe('active')
+
+      // Exercise the real 60-second network grace, not only fake-clock unit tests.
+      const graceSnapshot = waitForSnapshot(sockets[3], state => state.players.some((p: any) => p.userId === users[2].userId && p.connected === false && p.reconnectUntilMs))
+      const soleWinner = waitForSnapshot(sockets[3], state => state.status === 'finished', 75000)
+      sockets[2].disconnect()
+      const duringGrace = await graceSnapshot
+      expect(duringGrace.status).toBe('active')
+      expect(duringGrace.players.find((p: any) => p.userId === users[2].userId).status).toBe('active')
+      const final = await soleWinner
+      expect(final.winnerId).toBe(users[3].userId)
+      expect(final.endReason).toBe('last_player_remaining')
+      expect(final.players.filter((p: any) => p.status === 'active')).toHaveLength(1)
 
       // ========== 13. Clean up sockets ==========
       for (const socket of sockets) {

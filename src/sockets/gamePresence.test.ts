@@ -18,6 +18,7 @@ function client(id: string, userId: string, gameId: string | undefined = 'presen
   return { trigger: (event: string, data?: { gameId?: string }) => handlers.get(event)?.(data) }
 }
 beforeEach(() => {
+  vi.useFakeTimers()
   sockets.clear(); emit.mockClear()
   const state: GameState = { gameId: 'presence', roomId: 'r', mode: 'classic', round: 1, totalRounds: null,
     phase: 'roundActive', turnPhase: 'awaitingPlay', status: 'active', currentTurnPlayerId: 'a',
@@ -28,7 +29,7 @@ beforeEach(() => {
     lastChaoticRound: 0, reactionWindow: null, comboChainLength: 0, lastPlayedCard: null, timerSeconds: null, winnerId: null }
   createGameState(state)
 })
-afterEach(() => removeGameState('presence'))
+afterEach(() => { removeGameState('presence'); vi.clearAllTimers(); vi.useRealTimers() })
 it('notifies remaining players without changing status, cards or turn', () => {
   const a = client('one', 'a')
   a.trigger('disconnecting')

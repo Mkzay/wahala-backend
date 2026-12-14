@@ -28,6 +28,8 @@ export interface ReactionWindow {
 }
 
 export interface GamePlayer {
+  reconnectUntilMs?: number | null
+  hasLeft?: boolean
   connected?: boolean
   userId: string
   username: string
@@ -47,6 +49,7 @@ export interface GamePlayer {
 }
 
 export interface GameState {
+  endReason?: 'last_player_remaining' | 'all_players_left'
   gameId: string
   roomId: string
   mode: GameMode

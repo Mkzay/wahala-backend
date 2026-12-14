@@ -2,6 +2,7 @@ import { db } from '../db/index'
 import { rounds } from '../db/schema/rounds'
 import { roundResults } from '../db/schema/roundResults'
 import { games } from '../db/schema/games'
+import { rooms } from '../db/schema/rooms'
 import { eq } from 'drizzle-orm'
 import { eventBus } from './eventBus'
 import { getGameState, updateGameState, updatePlayerHand } from '../game/state/gameState'
@@ -109,11 +110,29 @@ export async function startNewRound(gameId: string): Promise<GameState | null> {
 }
 
 const activeResolutions = new Set<string>()
+type RoundSettlement = { resolution: TenderResolution; gameEnded: boolean; winnerId: string | null }
+const pendingResolutions = new Map<string, Promise<RoundSettlement>>()
 
-export async function resolveRoundEnd(
+export function resolveRoundEnd(gameId: string, checkUpPlayerId: string | null,
+  endReason?: 'last_player_remaining' | 'all_players_left'): Promise<RoundSettlement> {
+  const pending = pendingResolutions.get(gameId)
+  if (pending) return pending
+  const operation = settleRound(gameId, checkUpPlayerId, endReason)
+  pendingResolutions.set(gameId, operation)
+  const clear = () => { if (pendingResolutions.get(gameId) === operation) pendingResolutions.delete(gameId) }
+  void operation.then(clear, clear)
+  return operation
+}
+
+export async function waitForRoundSettlement(gameId: string): Promise<void> {
+  await pendingResolutions.get(gameId)
+}
+
+async function settleRound(
   gameId: string,
   checkUpPlayerId: string | null,
-): Promise<{ resolution: TenderResolution; gameEnded: boolean; winnerId: string | null }> {
+  endReason?: 'last_player_remaining' | 'all_players_left',
+): Promise<RoundSettlement> {
   const state = getGameState(gameId)
   if (!state) {
     throw new Error('Game not found')
@@ -131,11 +150,12 @@ export async function resolveRoundEnd(
     state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds
   )
   // Immediately lock state.phase synchronously to prevent concurrent actions during async DB operations
-  updateGameState(gameId, { phase: isFinalProgressionRound ? 'gameEnded' : 'roundEnded' })
+  updateGameState(gameId, { phase: isFinalProgressionRound || endReason ? 'gameEnded' : 'roundEnded' })
 
   try {
     // Calculate tender resolution
     const resolution = resolveRoundTender(state.players, checkUpPlayerId, state.mode, state.activeRules)
+    if (endReason) resolution.endCondition = endReason
 
     // 1. Create round record in DB
     const [dbRound] = await db
@@ -199,7 +219,10 @@ export async function resolveRoundEnd(
     let gameEnded = false
     let winnerId: string | null = null
 
-    if (state.mode === 'classic') {
+    if (endReason) {
+      gameEnded = true
+      winnerId = updatedPlayers.find(p => p.status === 'active' && !p.hasLeft)?.userId ?? null
+    } else if (state.mode === 'classic') {
       const remainingActive = updatedPlayers.filter((p) => p.status !== 'eliminated')
       if (remainingActive.length <= 1) {
         gameEnded = true
@@ -209,7 +232,7 @@ export async function resolveRoundEnd(
       if (state.totalRounds && state.round >= state.totalRounds) {
         gameEnded = true
         // Winner = lowest cumulative score
-        const sortedByScore = [...updatedPlayers].sort((a, b) => a.cumulativeScore - b.cumulativeScore)
+        const sortedByScore = updatedPlayers.filter(p => !p.hasLeft && p.status !== 'spectating').sort((a, b) => a.cumulativeScore - b.cumulativeScore)
         winnerId = sortedByScore[0]?.userId ?? null
       }
     }
@@ -222,10 +245,12 @@ export async function resolveRoundEnd(
       winnerId: gameEnded ? winnerId : state.winnerId,
       roundWinnerId: resolution.winnerId,
       status: gameEnded ? 'finished' : 'active',
+      ...(endReason ? { endReason } : {}),
     })
 
     if (gameEnded) {
       await db.update(games).set({ status: 'finished', winnerId, endedAt: new Date() }).where(eq(games.id, gameId))
+      await db.update(rooms).set({ status: 'finished', updatedAt: new Date() }).where(eq(rooms.id, state.roomId))
     }
 
     eventBus.emit('round:ended', { gameId, roundNumber: state.round, result: resolution })

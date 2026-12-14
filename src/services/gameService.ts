@@ -177,6 +177,9 @@ export async function broadcastSanitizedStateToRoom(io: any, gameId: string): Pr
 export async function handleClassSelection(gameId: string, userId: string, className: ClassName): Promise<GameState> {
   const state = getGameState(gameId)
   if (!state) throw new AppError('GAME_NOT_FOUND', 'Game not found.', 404)
+  if (!state.players.some(p => p.userId === userId && p.status === 'active' && !p.hasLeft)) {
+    throw new AppError('FORBIDDEN', 'You are not an active player at this table.', 403)
+  }
 
   if (state.phase !== 'classSelection') {
     throw new AppError('VALIDATION_ERROR', 'Not in class selection phase.', 422)
@@ -501,6 +504,7 @@ export async function handleAbilityUse(
 
   const player = state.players.find((p) => p.userId === userId)
   if (!player) throw new AppError('NOT_FOUND', 'Player not in game.', 404)
+  if (player.hasLeft || player.status !== 'active') throw new AppError('FORBIDDEN', 'You are not an active player at this table.', 403)
 
   const validation = validateAbilityUse(abilityId, player.class, player.abilityUsed)
   if (!validation.valid) {
@@ -655,6 +659,9 @@ export async function handleReactionResponse(
 export async function handleRuleProposal(gameId: string, userId: string, ruleId: string): Promise<GameState> {
   const state = getGameState(gameId)
   if (!state) throw new AppError('GAME_NOT_FOUND', 'Game not found.', 404)
+  if (!state.players.some(p => p.userId === userId && p.status === 'active' && !p.hasLeft)) {
+    throw new AppError('FORBIDDEN', 'You are not an active player at this table.', 403)
+  }
 
   const ruleDef = RULE_POOL.find((r) => r.id === ruleId)
   if (!ruleDef) {

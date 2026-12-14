@@ -13,7 +13,7 @@ export interface TenderPlayerResult {
 export interface TenderResolution {
   winnerId: string | null
   loserId: string | null
-  endCondition: 'check_up' | 'market_exhausted'
+  endCondition: 'check_up' | 'market_exhausted' | 'last_player_remaining' | 'all_players_left'
   playerResults: TenderPlayerResult[]
 }
 
