@@ -2,8 +2,10 @@ import { describe, beforeAll, afterAll, it, expect } from 'vitest'
 import { io as ioc, Socket as ClientSocket } from 'socket.io-client'
 import type { AddressInfo } from 'node:net'
 import type { Server as HttpServer } from 'node:http'
+import type { Server as SocketServer } from 'socket.io'
 
 let httpServer: HttpServer
+let socketServer: SocketServer
 let port: number
 let baseUrl: string
 
@@ -32,7 +34,7 @@ describe('Full Game E2E', () => {
     const { initializeSocket } = await import('../../src/config/socket')
 
     httpServer = http.createServer(app)
-    initializeSocket(httpServer)
+    socketServer = initializeSocket(httpServer)
 
     await new Promise<void>((resolve, reject) => {
       httpServer.listen(0, () => {
@@ -45,7 +47,8 @@ describe('Full Game E2E', () => {
   }, 30000)
 
   afterAll(async () => {
-    if (httpServer) {
+    if (socketServer) await new Promise<void>(resolve => socketServer.close(() => resolve()))
+    if (httpServer?.listening) {
       await new Promise<void>((resolve) => httpServer.close(() => resolve()))
     }
   }, 15000)
@@ -96,7 +99,7 @@ describe('Full Game E2E', () => {
         body: JSON.stringify({
           name: `E2E Test Room ${ts}`,
           gameMode: 'classic',
-          visibility: 'public',
+          visibility: 'private',
           maxPlayers: 6,
           timerEnabled: false,
         }),
@@ -175,10 +178,16 @@ describe('Full Game E2E', () => {
       await sleep(300)
 
       // ========== 8. Move from 'shop' phase → 'roundActive' phase ==========
-      const { setGamePhase, setTurnPhase, setCurrentTurn } = await import('../../src/game/state/gameState')
+      const { setGamePhase, setTurnPhase, setCurrentTurn, getGameState, updatePlayerHand, updateGameState } = await import('../../src/game/state/gameState')
       setGamePhase(gameId, 'roundActive')
       setTurnPhase(gameId, 'turnStart')
       setCurrentTurn(gameId, host.userId)
+      // This transport test needs an ordinary legal play, not a lucky random deal.
+      // Control only the test fixture; production shuffle and rules stay unchanged.
+      const fixture = getGameState(gameId)!
+      const hand = fixture.playerHands[host.userId]
+      updatePlayerHand(gameId, host.userId, [{ ...hand[0], number: 3, suit: 'Circle', type: 'normal' }, ...hand.slice(1)])
+      updateGameState(gameId, { activeCard: { id: 'e2e-top', number: 3, suit: 'Circle', type: 'normal' }, declaredSuit: null })
 
       // ========== 9. Request state as current turn player to see their hand ==========
       const currentPlayerSocket = sockets[0]
@@ -244,6 +253,18 @@ describe('Full Game E2E', () => {
       const finalStateBody: any = await finalStateRes.json()
       expect(finalStateBody.success).toBe(true)
       expect(finalStateBody.data.gameId).toBe(gameId)
+
+      // Presence is delivered to peers and never turns a disconnect into elimination.
+      const disconnected = waitForEvent(sockets[1], 'player:disconnected')
+      sockets[0].disconnect()
+      expect(await disconnected).toEqual({ gameId, playerId: host.userId })
+      expect(getGameState(gameId)?.players.find(p => p.userId === host.userId)).toMatchObject({ status: 'active', connected: false })
+      const reconnected = waitForEvent(sockets[1], 'player:reconnected')
+      const connected = waitForEvent(sockets[0], 'connect')
+      sockets[0].connect()
+      await connected
+      sockets[0].emit('game:state:request', { gameId })
+      expect(await reconnected).toEqual({ gameId, userId: host.userId })
 
       // ========== 13. Clean up sockets ==========
       for (const socket of sockets) {

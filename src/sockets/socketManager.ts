@@ -5,6 +5,7 @@ import { registerReactionHandlers } from './handlers/reactionHandlers'
 import { logger } from '../config/logger'
 import { eventBus } from '../services/eventBus'
 import { broadcastSanitizedStateToRoom } from '../services/gameService'
+import { registerGamePresence } from './gamePresence'
 
 let eventBusSubscribed = false
 let registeredIo: SocketIOServer | null = null
@@ -111,6 +112,7 @@ export function registerSocketHandlers(io: SocketIOServer): void {
     registerRoomHandlers(io, socket)
     registerGameHandlers(io, socket)
     registerReactionHandlers(io, socket)
+    registerGamePresence(io, socket)
 
     socket.on('disconnect', (reason) => {
       logger.info({ socketId: socket.id, userId, reason }, `[WS] Client disconnected (${reason})`)

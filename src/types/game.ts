@@ -28,6 +28,7 @@ export interface ReactionWindow {
 }
 
 export interface GamePlayer {
+  connected?: boolean
   userId: string
   username: string
   cardCount: number
