@@ -269,10 +269,8 @@ export async function handleCardPlay(
   // Check Check-Up (last card played!)
   if (newHand.length === 0) {
     cancelTurnTimer(gameId)
-    const isFinalProgressionRound = Boolean(
-      state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds
-    )
-    updateGameState(gameId, { phase: isFinalProgressionRound ? 'gameEnded' : 'roundEnded' })
+    // Settlement owns the synchronous phase lock and exactly-once persistence.
+    // Premarking the phase here makes its duplicate guard skip the first settlement.
     const { resolution, gameEnded, winnerId } = await resolveRoundEnd(gameId, userId)
     return {
       type: 'check_up',
@@ -448,10 +446,7 @@ export async function handleCardDraw(
   // Check market exhaustion
   if (state.market.length === 0) {
     cancelTurnTimer(gameId)
-    const isFinalProgressionRound = Boolean(
-      state.mode === 'progression' && state.totalRounds && state.round >= state.totalRounds
-    )
-    updateGameState(gameId, { phase: isFinalProgressionRound ? 'gameEnded' : 'roundEnded' })
+    // Let resolveRoundEnd lock the phase before its first database await.
     const { gameEnded } = await resolveRoundEnd(gameId, null)
     return { type: 'round_ended', gameEnded }
   }

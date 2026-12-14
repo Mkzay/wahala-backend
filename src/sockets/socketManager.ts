@@ -63,6 +63,10 @@ export function registerSocketHandlers(io: SocketIOServer): void {
       }
     })
 
+    eventBus.on('round:xp:awarded', (payload) => {
+      registeredIo?.to(`user:${payload.userId}`).emit('round:xp:awarded', payload)
+    })
+
     eventBus.on('round:ended', async ({ gameId, roundNumber, result }) => {
       if (!registeredIo) return
       try {

@@ -175,6 +175,9 @@ export async function resolveRoundEnd(
       // Apply XP & coins to persistent user record
       if (playerState?.class) {
         await applyXPAndCoinsToUser(playerRes.userId, playerState.class, reward.totalXp, reward.coins)
+        eventBus.emit('round:xp:awarded', {
+          gameId, userId: playerRes.userId, xp: reward.totalXp, coins: reward.coins,
+        })
       }
     }
 

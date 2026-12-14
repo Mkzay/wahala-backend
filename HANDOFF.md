@@ -1,5 +1,14 @@
 # WAHALA BACKEND — AGENT HANDOFF & STATUS DOCUMENT
 
+## Deployment update — December 14, 2026
+
+- Approved settlement repair: card-play/check-up and exhausted-market callers defer the phase lock to resolveRoundEnd so its duplicate guard no longer skips first settlement. Existing scoring/reward formulas, timers, event names and schema are unchanged.
+- Existing round:xp:awarded event is emitted after persistence and forwarded only to the user's existing personal socket room.
+- Regression coverage includes check-up, market exhaustion, repeat/concurrent settlement, final winner and reward delivery. Prior full backend run: 127 passing tests; deployment adds a health-revision regression.
+- Production remains the existing Render service; build uses npm run build (TypeScript plus esbuild), start uses npm start. No database migrations are required or run.
+- Health responses include Render's public Git commit SHA as revision, or local outside Render. No runtime secrets are exposed. This permits exact live-revision verification.
+- Frontend integration and five-role, three-round live-browser QA evidence are in the parent design/playtest-rerun folder. QA state is not a deployment dependency.
+
 > **Notice to incoming AI Agents**: Read this document first before taking any actions.
 > This file records the exact status, decisions, and architecture of `wahala-backend`. Every time work is performed on this repository, this file MUST be updated.
 

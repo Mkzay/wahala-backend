@@ -32,6 +32,9 @@ app.all(['/', '/health'], (_req, res) => {
     status: 'ok',
     name: 'Wahala Game Server',
     version: '0.0.1',
+    revision: /^[a-f0-9]{40}$/i.test(process.env.RENDER_GIT_COMMIT ?? '')
+      ? process.env.RENDER_GIT_COMMIT
+      : 'local',
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   })
